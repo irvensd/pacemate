@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "PaceMate",
-    "slug": "pacemate",
+    "name": "Veyrivo",
+    "slug": "veyrivo",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
-    "scheme": "pacemate",
+    "icon": "./assets/images/Veyrivo-logo.png",
+    "scheme": "veyrivo",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
@@ -13,8 +13,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0A0A0B",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/images/Veyrivo-logo.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
@@ -24,33 +24,35 @@
     "web": {
       "bundler": "metro",
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/Veyrivo-logo.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/images/Veyrivo-logo.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0A0A0B"
+          "backgroundColor": "#000000",
+          "imageWidth": 140
         }
       ],
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/icon.png",
+          "icon": "./assets/images/Veyrivo-logo.png",
           "color": "#B8FF00"
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "PaceMate needs access to your photos for workout proof."
+          "photosPermission": "Veyrivo needs access to your photos for workout proof."
         }
       ],
       "expo-font",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-dev-client"
     ],
     "experiments": {
       "typedRoutes": true

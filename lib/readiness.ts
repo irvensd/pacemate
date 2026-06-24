@@ -1,6 +1,5 @@
 import type { ReadinessBreakdown, Workout, StationScore, WeeklyCommitment } from '@/types';
 import { isThisWeek } from './utils';
-import { DEMO_USER_ID, DEMO_PARTNER_ID } from './demo/seed';
 
 export function calculateReadiness(
   userId: string,
@@ -148,5 +147,3 @@ export function getPartnerStatus(
   if (partnerWorkouts.length < target - 1) return 'catching_up';
   return 'on_track';
 }
-
-export { DEMO_USER_ID, DEMO_PARTNER_ID };

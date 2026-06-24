@@ -5,15 +5,19 @@ import { Button } from '@/components/ui/Button';
 import { Avatar } from '@/components/ui/Avatar';
 import { WORKOUT_TYPE_LABELS } from '@/types';
 import type { Profile, Workout, WeeklyCommitment } from '@/types';
+import type { AppDataSnapshot } from '@/types/appData';
 import { useRouter } from 'expo-router';
-import { isDateToday } from '@/lib/utils';
+import { formatDateKey, isDateToday } from '@/lib/utils';
+import { getSessionsForWeek } from '@/lib/crew/helpers';
+import { getMondayWeekStart } from '@/lib/utils';
 
 interface CommitmentCardProps {
   user: Profile;
-  partner: Profile;
+  partner: Profile | null;
   userCommitment?: WeeklyCommitment;
   userWorkouts: Workout[];
   partnerWorkouts: Workout[];
+  appData?: AppDataSnapshot;
 }
 
 export function CommitmentCard({
@@ -22,27 +26,44 @@ export function CommitmentCard({
   userCommitment,
   userWorkouts,
   partnerWorkouts,
+  appData,
 }: CommitmentCardProps) {
   const router = useRouter();
-  const today = new Date().getDay();
-  const isPlannedToday = userCommitment?.planned_days.includes(today) ?? false;
+  const todayKey = formatDateKey(new Date());
+
+  const todayPlanned = appData
+    ? getSessionsForWeek(appData, getMondayWeekStart(), user.id).find(
+        (s) => s.scheduled_date === todayKey && s.status === 'planned'
+      )
+    : null;
 
   const userCompletedToday = userWorkouts.some(
     (w) => w.completed_at && !w.skipped && isDateToday(w.completed_at)
   );
-  const partnerCompletedToday = partnerWorkouts.some(
-    (w) => w.completed_at && !w.skipped && isDateToday(w.completed_at)
-  );
+  const partnerCompletedToday = partner
+    ? partnerWorkouts.some((w) => w.completed_at && !w.skipped && isDateToday(w.completed_at))
+    : false;
 
   const todayWorkout = userWorkouts.find(
     (w) => w.completed_at && !w.skipped && isDateToday(w.completed_at)
   );
 
-  const workoutLabel = isPlannedToday
-    ? todayWorkout
+  const workoutLabel = todayPlanned
+    ? WORKOUT_TYPE_LABELS[todayPlanned.workout_type]
+    : todayWorkout
       ? WORKOUT_TYPE_LABELS[todayWorkout.workout_type]
-      : 'Hybrid Conditioning'
-    : 'Rest Day';
+      : userCommitment?.planned_days.includes(new Date().getDay())
+        ? 'Hybrid Conditioning'
+        : 'Rest Day';
+
+  const checkInParams = todayPlanned
+    ? {
+        sessionId: todayPlanned.id,
+        workoutType: todayPlanned.workout_type,
+        title: todayPlanned.title,
+        duration: todayPlanned.target_duration_minutes?.toString() ?? '',
+      }
+    : undefined;
 
   return (
     <Card className="mb-4">
@@ -62,20 +83,28 @@ export function CommitmentCard({
           )}
           <Text className="text-caption text-text-secondary">You</Text>
         </View>
-        <View className="flex-1 flex-row items-center gap-2">
-          <Avatar name={`${partner.first_name} ${partner.last_name}`} uri={partner.avatar_url} size="sm" />
-          {partnerCompletedToday ? (
-            <CheckCircle2 size={16} color="#B8FF00" />
-          ) : (
-            <Circle size={16} color="#636366" />
-          )}
-          <Text className="text-caption text-text-secondary">{partner.first_name}</Text>
-        </View>
+        {partner && (
+          <View className="flex-1 flex-row items-center gap-2">
+            <Avatar name={`${partner.first_name} ${partner.last_name}`} uri={partner.avatar_url} size="sm" />
+            {partnerCompletedToday ? (
+              <CheckCircle2 size={16} color="#B8FF00" />
+            ) : (
+              <Circle size={16} color="#636366" />
+            )}
+            <Text className="text-caption text-text-secondary">{partner.first_name}</Text>
+          </View>
+        )}
       </View>
 
       <Button
-        title={userCompletedToday ? 'View Partner Update' : isPlannedToday ? 'Check In' : 'Log Workout'}
-        onPress={() => router.push('/check-in')}
+        title={userCompletedToday ? 'View Crew Activity' : todayPlanned ? 'Check In' : 'Log Workout'}
+        onPress={() =>
+          router.push(
+            checkInParams
+              ? { pathname: '/check-in', params: checkInParams }
+              : '/check-in'
+          )
+        }
       />
     </Card>
   );

@@ -1,29 +1,47 @@
 import { View, Text } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { useAuthStore } from '@/store/authStore';
+import { useMemo } from 'react';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Avatar } from '@/components/ui/Avatar';
+import { useProfileQuery } from '@/hooks/queries/useSupabaseQueries';
+import { useAppDataSnapshot } from '@/hooks/useAppDataSnapshot';
 import { WORKOUT_TYPE_LABELS } from '@/types';
 import { formatRelativeTime } from '@/lib/utils';
 
 export default function WorkoutDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const demoState = useAuthStore((s) => s.demoState);
-  const workout = demoState?.workouts.find((w) => w.id === id);
+  const { data: appData, isLoading, isError, refetch } = useAppDataSnapshot();
+  const profileQ = useProfileQuery();
 
-  if (!workout) {
+  const workout = useMemo(
+    () => appData?.workouts.find((w) => w.id === id),
+    [appData, id]
+  );
+
+  const profile = profileQ.data;
+
+  if (isLoading) {
     return (
       <ScreenContainer noSafeTop>
         <ScreenHeader title="Workout" showBack />
-        <Text className="text-body text-text-secondary px-4">Workout not found.</Text>
+        <Text className="text-body text-text-secondary px-4">Loading…</Text>
       </ScreenContainer>
     );
   }
 
-  const profile = demoState?.profiles.find((p) => p.id === workout.profile_id);
+  if (isError || !workout) {
+    return (
+      <ScreenContainer noSafeTop>
+        <ScreenHeader title="Workout" showBack />
+        <Text className="text-body text-text-secondary px-4">
+          {isError ? 'Could not load workout.' : 'Workout not found.'}
+        </Text>
+      </ScreenContainer>
+    );
+  }
 
   return (
     <ScreenContainer noSafeTop>

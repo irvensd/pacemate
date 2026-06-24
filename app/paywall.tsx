@@ -7,17 +7,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { useSubscriptionStore } from '@/store/subscriptionStore';
+import { ProBadge } from '@/components/subscription/ProBadge';
+import { useSubscription } from '@/hooks/useSubscription';
 import { cn } from '@/lib/utils';
-
-type PlanOption = 'monthly' | 'yearly' | 'race_pass';
+import type { BillingOption } from '@/types';
 
 const FREE_FEATURES = [
   'One race prep cycle',
-  'One partner connection',
-  'Basic check-ins',
-  'Basic team feed',
-  'Race countdown',
+  'Up to 4 Crew members',
+  'Weekly planning & check-ins',
+  'Basic strategy & activity feed',
 ];
 
 const PRO_FEATURES = [
@@ -28,29 +27,34 @@ const PRO_FEATURES = [
   'Detailed performance history',
   'Unlimited race prep cycles',
   'Advanced accountability insights',
-  'Priority team notifications',
+  'Up to 12 Crew members',
 ];
+
+const BUTTON_LABELS: Record<BillingOption, string> = {
+  monthly: 'Start Monthly Pro — Demo',
+  yearly: 'Start Yearly Pro — Demo',
+  race_pass: 'Start 12-Week Pass — Demo',
+};
 
 export default function PaywallScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const setPlan = useSubscriptionStore((s) => s.setPlan);
-  const [selected, setSelected] = useState<PlanOption>('yearly');
+  const { upgrade, crewName } = useSubscription();
+  const [selected, setSelected] = useState<BillingOption>('yearly');
   const [loading, setLoading] = useState(false);
 
   const handleSubscribe = async () => {
     setLoading(true);
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    const plan = selected === 'race_pass' ? 'race_pass' : 'pro';
-    await setPlan(plan);
+    await upgrade(selected);
     setLoading(false);
-    router.back();
+    router.replace('/paywall-success');
   };
 
-  const prices: Record<PlanOption, { label: string; price: string; sub: string; badge?: string }> = {
+  const prices: Record<BillingOption, { label: string; price: string; sub: string; badge?: string }> = {
     monthly: { label: 'Monthly', price: '$7.99', sub: '/month' },
     yearly: { label: 'Yearly', price: '$39.99', sub: '/year', badge: 'Save 58%' },
-    race_pass: { label: '12-Week Pass', price: '$29.99', sub: 'per team' },
+    race_pass: { label: '12-Week Pass', price: '$29.99', sub: 'per Crew' },
   };
 
   return (
@@ -70,14 +74,15 @@ export default function PaywallScreen() {
           <View className="w-14 h-14 rounded-2xl bg-accent items-center justify-center mb-4">
             <Crown size={28} color="#0A0A0B" />
           </View>
-          <Text className="text-display text-text-primary font-bold text-center">PaceMate Pro</Text>
+          <ProBadge className="mb-2" />
+          <Text className="text-display text-text-primary font-bold text-center">Veyrivo Pro</Text>
           <Text className="text-body text-text-secondary text-center mt-2">
-            Unlock your team's full race prep potential
+            Unlock {crewName}&apos;s full race prep potential
           </Text>
         </View>
 
         <View className="flex-row gap-2 mb-4">
-          {(Object.keys(prices) as PlanOption[]).map((key) => (
+          {(Object.keys(prices) as BillingOption[]).map((key) => (
             <Pressable
               key={key}
               onPress={() => setSelected(key)}
@@ -111,11 +116,11 @@ export default function PaywallScreen() {
           Free plan includes: {FREE_FEATURES.join(', ')}.
         </Text>
 
-        <Button title="Start Pro — Demo" onPress={handleSubscribe} loading={loading} size="lg" />
+        <Button title={BUTTON_LABELS[selected]} onPress={handleSubscribe} loading={loading} size="lg" />
         <Button title="Continue with Free" variant="ghost" onPress={() => router.back()} className="mt-2" />
 
         <Text className="text-caption text-text-tertiary text-center mt-4">
-          RevenueCat integration ready — no payment charged in demo.
+          Demo mode only. No payment will be charged.
         </Text>
       </View>
     </View>

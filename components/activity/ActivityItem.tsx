@@ -14,21 +14,36 @@ function getActivityMessage(item: ActivityFeedItem, profile: Profile | undefined
     case 'workout_completed':
       return `${name} completed ${meta.title ?? meta.workout_type ?? 'a workout'}.`;
     case 'workout_missed':
-      return `${name} missed a ${meta.workout_type ?? 'workout'} session.`;
+    case 'workout_skipped':
+      return `${name} skipped ${meta.title ?? meta.workout_type ?? 'a workout'}${meta.reason ? ` (${meta.reason})` : ''}.`;
+    case 'workout_planned':
+      return `${name} planned ${meta.title ?? meta.workout_type ?? 'a workout'}.`;
+    case 'workout_moved':
+      return `${name} moved ${meta.title ?? 'a session'} to another day.`;
     case 'personal_best':
       return `${name} hit a new personal best!`;
     case 'station_score':
       return `${name} logged a ${meta.value ?? 'new'} ${meta.station ?? 'station'} time.`;
     case 'streak_milestone':
-      return `Your team hit a ${meta.days ?? ''}-day consistency streak.`;
+      return `Your crew hit a ${meta.days ?? ''}-day consistency streak.`;
     case 'partner_nudge':
+    case 'nudge_sent':
       return `${name}: "${meta.message ?? 'Sent a nudge'}"`;
     case 'strategy_note':
       return `${name} updated the race strategy.`;
     case 'weekly_commitment_met':
+    case 'weekly_plan_completed':
       return String(meta.message ?? `${name} met their weekly commitment.`);
+    case 'crew_member_joined':
+      return `${name} joined ${meta.crew_name ?? 'the Crew'}.`;
+    case 'race_partners_selected':
+      return `${meta.partner_one ?? name} and ${meta.partner_two ?? 'a partner'} are now Race Partners.`;
+    case 'shared_note_posted':
+      return `${name} shared a note with the Crew.`;
     case 'countdown_milestone':
       return `${meta.days ?? ''} days until race day!`;
+    case 'year_in_motion_shared':
+      return `${name} shared their ${meta.recap_year ?? ''} Year in Motion.`;
     default:
       return `${name} shared an update.`;
   }

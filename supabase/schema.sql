@@ -256,3 +256,239 @@ CREATE POLICY "Users can update own notifications" ON notifications FOR UPDATE U
 
 -- Realtime subscriptions (enable in Supabase dashboard for these tables)
 -- activity_feed, workouts, notifications, team_notes
+
+-- =====================================================
+-- CREW MVP EXTENSIONS (teams table maps to crews)
+-- =====================================================
+
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS shared_goal_type TEXT;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS max_members INTEGER DEFAULT 12;
+
+ALTER TABLE team_members ADD COLUMN IF NOT EXISTS status TEXT;
+ALTER TABLE team_members ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
+
+-- Crew Invites
+CREATE TABLE IF NOT EXISTS crew_invites (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  crew_id UUID REFERENCES teams(id) ON DELETE CASCADE,
+  invite_code TEXT NOT NULL,
+  invite_token TEXT NOT NULL UNIQUE,
+  created_by UUID REFERENCES profiles(id),
+  expires_at TIMESTAMPTZ,
+  max_uses INTEGER,
+  uses_count INTEGER DEFAULT 0,
+  is_active BOOLEAN DEFAULT TRUE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Weekly Plans
+CREATE TABLE IF NOT EXISTS weekly_plans (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  crew_id UUID REFERENCES teams(id) ON DELETE CASCADE,
+  week_start_date DATE NOT NULL,
+  weekly_target_sessions INTEGER DEFAULT 3,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(profile_id, crew_id, week_start_date)
+);
+
+-- Planned Sessions
+CREATE TABLE IF NOT EXISTS planned_sessions (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  weekly_plan_id UUID REFERENCES weekly_plans(id) ON DELETE CASCADE,
+  profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  crew_id UUID REFERENCES teams(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  workout_type TEXT NOT NULL,
+  scheduled_date DATE NOT NULL,
+  scheduled_time TEXT,
+  target_duration_minutes INTEGER,
+  target_distance_meters INTEGER,
+  target_station TEXT,
+  note TEXT,
+  visibility TEXT CHECK (visibility IN ('crew', 'private')) DEFAULT 'crew',
+  status TEXT CHECK (status IN ('planned', 'completed', 'skipped', 'rescheduled')) DEFAULT 'planned',
+  completed_workout_id UUID REFERENCES workouts(id),
+  skip_reason TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Race Partner Pairs
+CREATE TABLE IF NOT EXISTS race_partner_pairs (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  crew_id UUID REFERENCES teams(id) ON DELETE CASCADE,
+  athlete_one_profile_id UUID REFERENCES profiles(id),
+  athlete_two_profile_id UUID REFERENCES profiles(id),
+  race_name TEXT,
+  race_date DATE,
+  status TEXT CHECK (status IN ('pending', 'active', 'archived')) DEFAULT 'pending',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_planned_sessions_crew ON planned_sessions(crew_id);
+CREATE INDEX IF NOT EXISTS idx_planned_sessions_profile ON planned_sessions(profile_id);
+CREATE INDEX IF NOT EXISTS idx_weekly_plans_crew ON weekly_plans(crew_id);
+CREATE INDEX IF NOT EXISTS idx_crew_invites_code ON crew_invites(invite_code);
+
+ALTER TABLE crew_invites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE weekly_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE planned_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE race_partner_pairs ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Crew members can view invites" ON crew_invites FOR SELECT USING (is_team_member(crew_id));
+CREATE POLICY "Crew admins can manage invites" ON crew_invites FOR ALL
+  USING (EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = crew_id AND tm.profile_id = auth.uid() AND tm.role IN ('admin', 'owner')));
+
+CREATE POLICY "Crew members can view weekly plans" ON weekly_plans FOR SELECT USING (is_team_member(crew_id));
+CREATE POLICY "Users manage own weekly plans" ON weekly_plans FOR ALL USING (auth.uid() = profile_id);
+
+CREATE POLICY "Crew members view crew-visible sessions" ON planned_sessions FOR SELECT
+  USING (is_team_member(crew_id) AND (visibility = 'crew' OR auth.uid() = profile_id));
+CREATE POLICY "Users manage own planned sessions" ON planned_sessions FOR ALL USING (auth.uid() = profile_id);
+
+CREATE POLICY "Race partners view active pair strategy context" ON race_partner_pairs FOR SELECT
+  USING (
+    is_team_member(crew_id) AND (
+      auth.uid() IN (athlete_one_profile_id, athlete_two_profile_id)
+      OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = crew_id AND tm.profile_id = auth.uid() AND tm.role IN ('admin', 'owner'))
+    )
+  );
+CREATE POLICY "Crew admins manage race partner pairs" ON race_partner_pairs FOR ALL
+  USING (EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = crew_id AND tm.profile_id = auth.uid() AND tm.role IN ('admin', 'owner')));
+
+-- Restrict detailed strategy splits to race partners + admins (crew members see summary via app layer)
+DROP POLICY IF EXISTS "Team members can view splits" ON race_strategy_splits;
+CREATE POLICY "Race partners can view splits" ON race_strategy_splits FOR SELECT
+  USING (EXISTS (
+    SELECT 1 FROM race_strategies rs
+    JOIN race_partner_pairs rpp ON rpp.crew_id = rs.team_id AND rpp.status = 'active'
+    WHERE rs.id = race_strategy_id
+    AND (auth.uid() IN (rpp.athlete_one_profile_id, rpp.athlete_two_profile_id)
+      OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = rs.team_id AND tm.profile_id = auth.uid() AND tm.role IN ('admin', 'owner')))
+  ));
+
+-- Accountability connections (buddy relationships)
+CREATE TABLE IF NOT EXISTS accountability_connections (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  requester_profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  recipient_profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  status TEXT CHECK (status IN ('pending', 'accepted', 'declined', 'blocked')) DEFAULT 'pending',
+  relationship_type TEXT CHECK (relationship_type IN ('accountability_buddy', 'training_partner')) DEFAULT 'accountability_buddy',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS workout_accountability_invites (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  planned_session_id UUID REFERENCES planned_sessions(id) ON DELETE CASCADE,
+  inviter_profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  invitee_profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  invite_type TEXT CHECK (invite_type IN ('train_together', 'keep_accountable')) NOT NULL,
+  recurrence_type TEXT CHECK (recurrence_type IN ('one_time', 'weekly', 'custom')) DEFAULT 'one_time',
+  scheduled_at TIMESTAMPTZ NOT NULL,
+  status TEXT CHECK (status IN ('pending', 'accepted', 'declined', 'completed', 'canceled', 'rescheduled')) DEFAULT 'pending',
+  message TEXT,
+  linked_session_id UUID REFERENCES planned_sessions(id) ON DELETE SET NULL,
+  invite_token TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS accountability_interactions (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  workout_accountability_invite_id UUID REFERENCES workout_accountability_invites(id) ON DELETE CASCADE,
+  sender_profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  interaction_type TEXT CHECK (interaction_type IN ('encouragement', 'nudge', 'completion_check', 'comment')) NOT NULL,
+  content TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_accountability_connections_requester ON accountability_connections(requester_profile_id);
+CREATE INDEX IF NOT EXISTS idx_accountability_connections_recipient ON accountability_connections(recipient_profile_id);
+CREATE INDEX IF NOT EXISTS idx_workout_accountability_invites_session ON workout_accountability_invites(planned_session_id);
+CREATE INDEX IF NOT EXISTS idx_workout_accountability_invites_invitee ON workout_accountability_invites(invitee_profile_id);
+CREATE INDEX IF NOT EXISTS idx_workout_accountability_invites_status ON workout_accountability_invites(status);
+
+ALTER TABLE accountability_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workout_accountability_invites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE accountability_interactions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users view own accountability connections" ON accountability_connections FOR SELECT
+  USING (auth.uid() IN (requester_profile_id, recipient_profile_id));
+CREATE POLICY "Users manage own accountability connections" ON accountability_connections FOR ALL
+  USING (auth.uid() IN (requester_profile_id, recipient_profile_id));
+
+CREATE POLICY "Users view own workout accountability invites" ON workout_accountability_invites FOR SELECT
+  USING (auth.uid() IN (inviter_profile_id, invitee_profile_id));
+CREATE POLICY "Users manage own workout accountability invites" ON workout_accountability_invites FOR ALL
+  USING (auth.uid() IN (inviter_profile_id, invitee_profile_id));
+
+CREATE POLICY "Users view accountability interactions on their invites" ON accountability_interactions FOR SELECT
+  USING (EXISTS (
+    SELECT 1 FROM workout_accountability_invites wai
+    WHERE wai.id = workout_accountability_invite_id
+    AND auth.uid() IN (wai.inviter_profile_id, wai.invitee_profile_id)
+  ));
+CREATE POLICY "Users send accountability interactions" ON accountability_interactions FOR INSERT
+  WITH CHECK (auth.uid() = sender_profile_id);
+
+-- Annual recaps (Year in Motion)
+CREATE TABLE IF NOT EXISTS annual_recaps (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  recap_year INTEGER NOT NULL,
+  generated_at TIMESTAMPTZ NOT NULL,
+  total_completed_sessions INTEGER DEFAULT 0,
+  total_planned_sessions INTEGER DEFAULT 0,
+  completion_rate NUMERIC(5,4) DEFAULT 0,
+  longest_streak_days INTEGER DEFAULT 0,
+  total_training_minutes INTEGER,
+  total_distance_meters INTEGER,
+  workout_type_breakdown JSONB DEFAULT '[]',
+  events_summary JSONB DEFAULT '{}',
+  progress_summary JSONB DEFAULT '{}',
+  accountability_summary JSONB DEFAULT '{}',
+  biggest_win_type TEXT,
+  biggest_win_value JSONB DEFAULT '{}',
+  next_year_recommendation TEXT,
+  recap_version INTEGER DEFAULT 1,
+  strongest_month TEXT,
+  athlete_focus TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(profile_id, recap_year)
+);
+
+CREATE TABLE IF NOT EXISTS annual_recap_shares (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  annual_recap_id UUID REFERENCES annual_recaps(id) ON DELETE CASCADE,
+  profile_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  share_type TEXT CHECK (share_type IN ('native_share', 'crew_share', 'exported_image')) NOT NULL,
+  card_type TEXT,
+  privacy_settings JSONB DEFAULT '{}',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_annual_recaps_profile_year ON annual_recaps(profile_id, recap_year);
+CREATE INDEX IF NOT EXISTS idx_annual_recap_shares_recap ON annual_recap_shares(annual_recap_id);
+
+ALTER TABLE annual_recaps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE annual_recap_shares ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users view own annual recaps" ON annual_recaps FOR SELECT
+  USING (auth.uid() = profile_id);
+CREATE POLICY "Users manage own annual recaps" ON annual_recaps FOR ALL
+  USING (auth.uid() = profile_id);
+
+CREATE POLICY "Users view own annual recap shares" ON annual_recap_shares FOR SELECT
+  USING (auth.uid() = profile_id);
+CREATE POLICY "Users manage own annual recap shares" ON annual_recap_shares FOR ALL
+  USING (auth.uid() = profile_id);
+
+-- =====================================================
+-- SOLO BACKEND (see migrations/20250621000000_solo_backend.sql)
+-- Apply that migration in Supabase SQL Editor for solo auth + RLS.
+-- Dev seeds: supabase/seed/README.md
+-- =====================================================

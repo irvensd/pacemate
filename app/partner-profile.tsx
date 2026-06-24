@@ -1,40 +1,66 @@
 import { View, Text } from 'react-native';
-import { usePartner, usePartnerCommitment } from '@/hooks/useTeamData';
-import { useAuthStore } from '@/store/authStore';
+import { useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
+import { useMemberStatus, usePartner } from '@/hooks/useTeamData';
+import { useAppDataSnapshot } from '@/hooks/useAppDataSnapshot';
+import { useCommitmentQuery } from '@/hooks/queries/useSupabaseQueries';
 import { ScreenContainer, SectionHeader, MetricTile } from '@/components/ui/ScreenContainer';
 import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
-import { getPartnerStatus } from '@/lib/readiness';
 import { isThisWeek, formatRelativeTime } from '@/lib/utils';
 import { WORKOUT_TYPE_LABELS, STATION_LABELS } from '@/types';
 
 export default function PartnerProfileScreen() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
   const partner = usePartner();
-  const partnerCommitment = usePartnerCommitment();
-  const demoState = useAuthStore((s) => s.demoState);
+  const { data: appData, isLoading, isError, refetch } = useAppDataSnapshot();
+  const { data: commitment } = useCommitmentQuery();
 
-  if (!partner || !demoState) return null;
+  const profile = useMemo(() => {
+    if (id && appData) return appData.profiles.find((p) => p.id === id);
+    return partner;
+  }, [id, appData, partner]);
 
-  const workouts = demoState.workouts.filter((w) => w.profile_id === partner.id);
+  const status = useMemberStatus(profile?.id ?? '');
+
+  if (isLoading) {
+    return (
+      <ScreenContainer noSafeTop>
+        <ScreenHeader title="Profile" showBack />
+        <Text className="text-body text-text-secondary px-4">Loading…</Text>
+      </ScreenContainer>
+    );
+  }
+
+  if (isError || !profile || !appData) {
+    return (
+      <ScreenContainer noSafeTop>
+        <ScreenHeader title="Profile" showBack />
+        <Text className="text-body text-text-secondary px-4">Profile not found.</Text>
+      </ScreenContainer>
+    );
+  }
+
+  const workouts = appData.workouts.filter((w) => w.profile_id === profile.id);
   const completed = workouts.filter((w) => !w.skipped && w.completed_at);
   const thisWeek = completed.filter((w) => w.completed_at && isThisWeek(w.completed_at));
-  const status = getPartnerStatus(partner.id, demoState.workouts, partnerCommitment);
   const recentWorkouts = completed.slice(0, 5);
+  const weeklyTarget = commitment?.weekly_target_sessions ?? 4;
 
   return (
     <ScreenContainer noSafeTop>
-      <ScreenHeader title={`${partner.first_name}'s Profile`} showBack />
+      <ScreenHeader title={`${profile.first_name}'s Profile`} showBack />
 
       <View className="items-center mb-6">
-        <Avatar name={`${partner.first_name} ${partner.last_name}`} uri={partner.avatar_url} size="xl" />
+        <Avatar name={`${profile.first_name} ${profile.last_name}`} uri={profile.avatar_url} size="xl" />
         <Text className="text-title-lg text-text-primary font-bold mt-3">
-          {partner.first_name} {partner.last_name}
+          {profile.first_name} {profile.last_name}
         </Text>
-        <Text className="text-body text-text-secondary">{partner.city}</Text>
+        <Text className="text-body text-text-secondary">{profile.city}</Text>
         <View className="mt-2">
-          <Badge label={partner.experience_level} variant="secondary" />
+          <Badge label={profile.experience_level} variant="secondary" />
         </View>
         <View className="mt-3">
           <StatusBadge status={status} />
@@ -44,7 +70,7 @@ export default function PartnerProfileScreen() {
       <View className="flex-row gap-2 mb-6">
         <MetricTile label="This Week" value={thisWeek.length} accent />
         <MetricTile label="Total" value={completed.length} />
-        <MetricTile label="Target" value={partnerCommitment?.weekly_target_sessions ?? 4} />
+        <MetricTile label="Target" value={weeklyTarget} />
       </View>
 
       <SectionHeader title="Recent Workouts" />
@@ -60,8 +86,8 @@ export default function PartnerProfileScreen() {
       ))}
 
       <SectionHeader title="Station Scores" />
-      {demoState.stationScores
-        .filter((s) => s.profile_id === partner.id)
+      {appData.stationScores
+        .filter((s) => s.profile_id === profile.id)
         .slice(0, 5)
         .map((s) => (
           <Card key={s.id} className="mb-2 py-3 flex-row justify-between">

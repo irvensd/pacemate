@@ -1,0 +1,1 @@
+export { RUNNING_WORKOUT_TEMPLATES, RUNNING_10K_WEEK_ONE } from './common';

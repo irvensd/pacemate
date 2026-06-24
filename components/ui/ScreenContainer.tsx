@@ -1,4 +1,4 @@
-import { View, Text, ScrollView, type ScrollViewProps } from 'react-native';
+import { View, ScrollView, Text, type ScrollViewProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { cn } from '@/lib/utils';
 
@@ -7,6 +7,7 @@ interface ScreenContainerProps extends ScrollViewProps {
   scroll?: boolean;
   padded?: boolean;
   className?: string;
+  /** @deprecated Top inset is handled by ScreenHeader. Kept for compatibility. */
   noSafeTop?: boolean;
 }
 
@@ -15,7 +16,7 @@ export function ScreenContainer({
   scroll = true,
   padded = true,
   className,
-  noSafeTop = false,
+  noSafeTop: _noSafeTop = true,
   ...props
 }: ScreenContainerProps) {
   const insets = useSafeAreaInsets();
@@ -23,25 +24,22 @@ export function ScreenContainer({
   const content = (
     <View
       className={cn('flex-1 bg-background', padded && 'px-4', className)}
-      style={{ paddingBottom: insets.bottom + 16 }}
+      style={{ paddingBottom: Math.max(insets.bottom, 16) }}
     >
       {children}
     </View>
   );
 
   if (!scroll) {
-    return (
-      <View className="flex-1 bg-background" style={{ paddingTop: noSafeTop ? 0 : insets.top }}>
-        {content}
-      </View>
-    );
+    return <View className="flex-1 bg-background">{content}</View>;
   }
 
   return (
     <ScrollView
       className="flex-1 bg-background"
-      contentContainerStyle={{ flexGrow: 1, paddingTop: noSafeTop ? 0 : insets.top }}
+      contentContainerStyle={{ flexGrow: 1 }}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
       {...props}
     >
       {content}

@@ -10,12 +10,12 @@ import { Card } from '@/components/ui/Card';
 export default function PartnerInviteScreen() {
   const router = useRouter();
   const [invited, setInvited] = useState(false);
-  const inviteLink = 'https://pacemate.app/join/pace-chasers-demo';
+  const inviteLink = 'https://veyrivo.app/join/pace-chasers-demo';
 
   const shareLink = async () => {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     await Share.share({
-      message: `Join me on PaceMate for race prep! ${inviteLink}`,
+      message: `Join me on Veyrivo for race prep! ${inviteLink}`,
       url: inviteLink,
     });
     setInvited(true);

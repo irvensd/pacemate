@@ -1,8 +1,8 @@
-import { View } from 'react-native';
+import { View, Text } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import Animated, { useAnimatedProps, withTiming, useSharedValue, withDelay } from 'react-native-reanimated';
 import { useEffect } from 'react';
-import { Text } from 'react-native';
+import { cn } from '@/lib/utils';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -12,6 +12,19 @@ interface ProgressRingProps {
   strokeWidth?: number;
   label?: string;
   sublabel?: string;
+}
+
+function ringTypography(size: number) {
+  if (size >= 120) {
+    return { label: 'text-display', sublabel: 'text-caption' };
+  }
+  if (size >= 100) {
+    return { label: 'text-title-lg', sublabel: 'text-caption' };
+  }
+  if (size >= 80) {
+    return { label: 'text-title', sublabel: 'text-overline' };
+  }
+  return { label: 'text-body-lg font-semibold', sublabel: 'text-overline' };
 }
 
 export function ProgressRing({
@@ -24,6 +37,8 @@ export function ProgressRing({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const animatedProgress = useSharedValue(0);
+  const typography = ringTypography(size);
+  const inset = strokeWidth + 4;
 
   useEffect(() => {
     animatedProgress.value = withDelay(200, withTiming(Math.min(progress, 100) / 100, { duration: 1000 }));
@@ -56,9 +71,28 @@ export function ProgressRing({
           strokeLinecap="round"
         />
       </Svg>
-      <View className="absolute items-center">
-        {label && <Text className="text-display text-text-primary font-bold">{label}</Text>}
-        {sublabel && <Text className="text-caption text-text-secondary mt-0.5">{sublabel}</Text>}
+      <View
+        pointerEvents="none"
+        className="absolute items-center justify-center"
+        style={{
+          width: size,
+          height: size,
+          paddingHorizontal: inset,
+        }}
+      >
+        {label ? (
+          <Text className={cn(typography.label, 'text-text-primary font-bold text-center leading-none')}>
+            {label}
+          </Text>
+        ) : null}
+        {sublabel ? (
+          <Text
+            className={cn(typography.sublabel, 'text-text-secondary text-center mt-0.5')}
+            numberOfLines={2}
+          >
+            {sublabel}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
