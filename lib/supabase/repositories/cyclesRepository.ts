@@ -76,6 +76,15 @@ export async function createCycle(
 
 export async function setActiveCycle(userId: string, cycleId: string): Promise<void> {
   const supabase = requireSupabaseClient(getSupabaseClient());
+  const { data: owned, error: ownError } = await supabase
+    .from('solo_race_prep_cycles')
+    .select('id')
+    .eq('id', cycleId)
+    .eq('profile_id', userId)
+    .maybeSingle();
+  if (ownError) throw ownError;
+  if (!owned) throw new Error('Cycle not found for this user');
+
   const { error } = await supabase.from('user_preferences').upsert({
     profile_id: userId,
     active_solo_race_prep_cycle_id: cycleId,
@@ -83,12 +92,13 @@ export async function setActiveCycle(userId: string, cycleId: string): Promise<v
   if (error) throw error;
 }
 
-export async function archiveCycle(cycleId: string): Promise<void> {
+export async function archiveCycle(userId: string, cycleId: string): Promise<void> {
   const supabase = requireSupabaseClient(getSupabaseClient());
   const { error } = await supabase
     .from('solo_race_prep_cycles')
     .update({ status: 'archived', updated_at: new Date().toISOString() })
-    .eq('id', cycleId);
+    .eq('id', cycleId)
+    .eq('profile_id', userId);
   if (error) throw error;
 }
 

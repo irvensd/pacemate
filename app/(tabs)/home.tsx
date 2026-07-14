@@ -24,10 +24,9 @@ import { FocusCard } from '@/components/home/FocusCard';
 import { ActivityPreview } from '@/components/activity/ActivityItem';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryState } from '@/components/ui/QueryState';
 import { calculateReadiness } from '@/lib/readiness';
-import { getGreeting, formatDateKey } from '@/lib/utils';
+import { getGreeting } from '@/lib/utils';
 import { getSoloPulse, getSoloWeeklyFocus } from '@/lib/solo/focus';
 import {
   useIsGeneratedPlan,
@@ -41,9 +40,45 @@ import { GeneratedPlanInsightCard } from '@/components/home/GeneratedPlanInsight
 import { RaceCycleSwitcher } from '@/components/home/RaceCycleSwitcher';
 import { categoryFromLegacyEventType, getEventTerminology } from '@/lib/onboarding/eventLabels';
 
+function FinishSetupCard({
+  firstName,
+  onContinue,
+  onAddWorkout,
+}: {
+  firstName?: string;
+  onContinue: () => void;
+  onAddWorkout: () => void;
+}) {
+  return (
+    <>
+      <ScreenHeader
+        title={firstName ? `Welcome, ${firstName}` : 'Welcome'}
+        subtitle="Your account is ready"
+        showNotifications
+        large
+      />
+      <Card className="mb-4 py-4 border-accent/30 bg-accent-dim">
+        <Text className="text-body text-text-primary font-semibold mb-1">
+          Finish setting up Veyrivo
+        </Text>
+        <Text className="text-caption text-text-secondary mb-4">
+          Choose your exact goal and create your first training commitment.
+        </Text>
+        <Button title="Continue Setup" onPress={onContinue} className="mb-2" />
+        <Button title="Add a Workout" variant="outline" onPress={onAddWorkout} />
+        <Text className="text-caption text-text-tertiary mt-4">
+          You can explore the app now. Your full dashboard will appear once you add training.
+        </Text>
+      </Card>
+    </>
+  );
+}
+
 export default function HomeScreen() {
   const onboardingComplete = useAuthStore((s) => s.onboardingComplete);
-  const pendingRaceSetup = useAuthStore((s) => s.pendingRaceSetup);
+  const trainingSetupStatus = useAuthStore((s) => s.trainingSetupStatus);
+  const accountOnboardingStatus = useAuthStore((s) => s.accountOnboardingStatus);
+  const onboardingProfile = useAuthStore((s) => s.onboardingProfile);
   const user = useCurrentUser();
   const raceContext = useRaceContext();
   const daysOut = useDaysUntilRace();
@@ -60,29 +95,21 @@ export default function HomeScreen() {
   const { data: dashboard, isLoading, isError, refetch } = useDashboardQuery();
   const { data: appData } = useAppDataSnapshot();
 
-  if (pendingRaceSetup && !onboardingComplete) {
-    return (
-      <ScreenContainer>
-        <ScreenHeader title="Welcome back" subtitle="Your race setup is saved" large />
-        <Card className="mb-4 py-4 border-accent/30 bg-accent-dim">
-          <Text className="text-body text-text-primary font-semibold mb-1">Finish your race setup</Text>
-          <Text className="text-caption text-text-secondary mb-4">
-            Pick up where you left off to build your personalized plan.
-          </Text>
-          <Button
-            title="Continue Race Setup"
-            onPress={() => router.push('/(onboarding)/event-setup')}
-          />
-        </Card>
-      </ScreenContainer>
-    );
-  }
+  const trainingIncomplete =
+    !onboardingComplete &&
+    accountOnboardingStatus === 'completed' &&
+    trainingSetupStatus !== 'completed';
+  const hasSessions = (userSessions?.length ?? 0) > 0 || Boolean(dashboard?.hasPlan);
+  const showSetupCard = trainingIncomplete || (!hasSessions && !onboardingComplete);
+  const firstName = user?.first_name || onboardingProfile.firstName;
+
+  const openTrainingSetup = () => router.push('/(onboarding)/event-setup');
 
   return (
     <ScreenContainer>
       <QueryState
-        isLoading={isLoading || !user}
-        isError={isError}
+        isLoading={isLoading && !showSetupCard}
+        isError={isError && !showSetupCard}
         onRetry={() => refetch()}
         errorMessage="Could not load dashboard."
         loadingFallback={
@@ -91,36 +118,35 @@ export default function HomeScreen() {
           </View>
         }
       >
-        {user && (
+        {showSetupCard ? (
+          <FinishSetupCard
+            firstName={firstName}
+            onContinue={openTrainingSetup}
+            onAddWorkout={() => router.push('/check-in')}
+          />
+        ) : null}
+
+        {user && hasSessions ? (
           <>
-            <ScreenHeader
-              title={`${getGreeting()}, ${user.first_name}`}
-              subtitle={
-                soloCycle?.event_name
-                  ? getEventTerminology(
-                      categoryFromLegacyEventType(soloCycle.event_type),
-                      !!soloCycle.event_date
-                    ).showCountdown && soloCycle.event_date
-                    ? `${daysOut ?? '—'} days to ${soloCycle.event_name}`
-                    : soloCycle.event_name
-                  : 'Solo training'
-              }
-              showNotifications
-              large
-            />
+            {!showSetupCard ? (
+              <ScreenHeader
+                title={`${getGreeting()}, ${user.first_name}`}
+                subtitle={
+                  soloCycle?.event_name
+                    ? getEventTerminology(
+                        categoryFromLegacyEventType(soloCycle.event_type),
+                        !!soloCycle.event_date
+                      ).showCountdown && soloCycle.event_date
+                      ? `${daysOut ?? '—'} days to ${soloCycle.event_name}`
+                      : soloCycle.event_name
+                    : 'Solo training'
+                }
+                showNotifications
+                large
+              />
+            ) : null}
 
             <RaceCycleSwitcher />
-
-            {!dashboard?.hasPlan && (
-              <Card className="mb-4 py-4">
-                <EmptyState
-                  title="You have not built a plan yet."
-                  description="Create your race plan to start tracking sessions and progress."
-                  actionLabel="Create My Plan"
-                  onAction={() => router.push('/plan-week')}
-                />
-              </Card>
-            )}
 
             {raceContext && daysOut !== null && (
               <CountdownCard
@@ -227,7 +253,27 @@ export default function HomeScreen() {
               <ActivityPreview items={appData.activityFeed} profiles={appData.profiles} />
             )}
           </>
-        )}
+        ) : null}
+
+        {user && !hasSessions && !showSetupCard ? (
+          <>
+            <ScreenHeader
+              title={`${getGreeting()}, ${user.first_name}`}
+              subtitle="Solo training"
+              showNotifications
+              large
+            />
+            <Card className="mb-4 py-4">
+              <Text className="text-body text-text-primary font-semibold mb-1">
+                You have not built a plan yet.
+              </Text>
+              <Text className="text-caption text-text-secondary mb-4">
+                Create your training plan to start tracking sessions and progress.
+              </Text>
+              <Button title="Create My Plan" onPress={openTrainingSetup} />
+            </Card>
+          </>
+        ) : null}
       </QueryState>
     </ScreenContainer>
   );

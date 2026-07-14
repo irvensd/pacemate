@@ -296,18 +296,29 @@ function step2Subtitle(category?: EventCategory): string {
 export default function EventSetupScreen() {
   const router = useRouter();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const userId = useAuthStore((s) => s.userId);
   const stored = useAuthStore((s) => s.onboardingSoloRace);
+  const trainingCategory = useAuthStore((s) => s.trainingCategory);
   const setOnboardingSoloRace = useAuthStore((s) => s.setOnboardingSoloRace);
   const setOnboardingTrainingMode = useAuthStore((s) => s.setOnboardingTrainingMode);
   const setOnboardingPlanningMode = useAuthStore((s) => s.setOnboardingPlanningMode);
   const setOnboardingCommitment = useAuthStore((s) => s.setOnboardingCommitment);
   const completeManualOnboarding = useAuthStore((s) => s.completeManualOnboarding);
   const saveRaceSetupAndExit = useAuthStore((s) => s.saveRaceSetupAndExit);
+  const markTrainingSetupInProgress = useAuthStore((s) => s.markTrainingSetupInProgress);
 
+  const initialCategory = stored.eventCategory ?? trainingCategory ?? undefined;
   const [step, setStep] = useState(stored.setupStep ?? 1);
   const [data, setData] = useState<Partial<OnboardingSoloRaceData>>({
     ...DEFAULT_ONBOARDING_EVENT,
     ...stored,
+    ...(initialCategory
+      ? {
+          eventCategory: initialCategory,
+          eventFormat: stored.eventFormat ?? defaultFormatForCategory(initialCategory),
+          ...syncFormatFields(stored.eventFormat ?? defaultFormatForCategory(initialCategory)),
+        }
+      : {}),
   });
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [showReminderPicker, setShowReminderPicker] = useState(false);
@@ -315,24 +326,42 @@ export default function EventSetupScreen() {
   dataRef.current = data;
 
   useEffect(() => {
-    loadOnboardingProgress().then((saved) => {
+    if (!userId) return;
+    void markTrainingSetupInProgress(stored.setupStep ?? 1);
+    loadOnboardingProgress(userId).then((saved) => {
       if (saved) {
         setStep(saved.step);
-        const merged = { ...DEFAULT_ONBOARDING_EVENT, ...stored, ...saved.data };
+        const category =
+          saved.data.eventCategory ?? stored.eventCategory ?? trainingCategory ?? undefined;
+        const merged = {
+          ...DEFAULT_ONBOARDING_EVENT,
+          ...stored,
+          ...saved.data,
+          ...(category && !saved.data.eventCategory ? { eventCategory: category } : {}),
+        };
         dataRef.current = merged;
         setData(merged);
         setOnboardingSoloRace(merged);
+        void markTrainingSetupInProgress(saved.step);
         return;
       }
-      if (Object.keys(stored).length > 0) {
-        const merged = { ...DEFAULT_ONBOARDING_EVENT, ...stored };
+      if (Object.keys(stored).length > 0 || trainingCategory) {
+        const category = stored.eventCategory ?? trainingCategory ?? undefined;
+        const format = stored.eventFormat ?? (category ? defaultFormatForCategory(category) : undefined);
+        const merged = {
+          ...DEFAULT_ONBOARDING_EVENT,
+          ...stored,
+          ...(category ? { eventCategory: category } : {}),
+          ...(format ? { eventFormat: format, ...syncFormatFields(format) } : {}),
+        };
         dataRef.current = merged;
         setData(merged);
+        setOnboardingSoloRace(merged);
         if (stored.setupStep) setStep(stored.setupStep);
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [userId]);
 
   const eventFormat = data.eventFormat;
   const caps = getEventCapabilities(eventFormat);
@@ -366,6 +395,7 @@ export default function EventSetupScreen() {
   );
 
   const persistStep = async (nextStep: number, partial?: Partial<OnboardingSoloRaceData>) => {
+    if (!userId) return;
     const format = partial?.eventFormat ?? data.eventFormat ?? 'hybrid_singles';
     const merged = {
       ...data,
@@ -390,8 +420,9 @@ export default function EventSetupScreen() {
     dataRef.current = merged;
     setData(merged);
     setOnboardingSoloRace(merged);
-    await saveOnboardingProgress({ step: nextStep, data: merged });
+    await saveOnboardingProgress(userId, { step: nextStep, data: merged });
     setStep(nextStep);
+    void markTrainingSetupInProgress(nextStep);
   };
 
   const goBack = () => {
@@ -399,10 +430,11 @@ export default function EventSetupScreen() {
       const prev = step - 1;
       setStep(prev);
       patch({ setupStep: prev });
+      void markTrainingSetupInProgress(prev);
     } else if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/(onboarding)/profile');
+      router.replace('/(tabs)/home');
     }
   };
 
@@ -456,7 +488,12 @@ export default function EventSetupScreen() {
   };
 
   const handleSaveLater = async () => {
-    await saveOnboardingProgress({ step, data: { ...data, setupStep: step, eventName: displayName } });
+    if (!userId) return;
+    await saveOnboardingProgress(userId, {
+      step,
+      data: { ...data, setupStep: step, eventName: displayName },
+    });
+    setOnboardingSoloRace({ ...data, setupStep: step, eventName: displayName });
     await saveRaceSetupAndExit();
     if (router.canDismiss()) router.dismissAll();
     router.replace('/(tabs)/home');
@@ -477,7 +514,7 @@ export default function EventSetupScreen() {
       preferredTrainingTime: data.noReminder ? '06:30' : data.reminderTime ?? '06:30',
       weeklyMinimumSessions: data.trainingDaysPerWeek ?? 4,
     });
-    await saveOnboardingProgress({ step, data: final });
+    if (userId) await saveOnboardingProgress(userId, { step, data: final });
     await completeManualOnboarding();
     router.replace('/(onboarding)/training-week');
   };
@@ -492,7 +529,7 @@ export default function EventSetupScreen() {
     };
     setOnboardingSoloRace(final);
     setOnboardingPlanningMode('manual');
-    await saveOnboardingProgress({ step, data: final });
+    if (userId) await saveOnboardingProgress(userId, { step, data: final });
     router.push('/(onboarding)/plan-import-paste');
   };
 
@@ -506,7 +543,7 @@ export default function EventSetupScreen() {
     };
     setOnboardingSoloRace(final);
     setOnboardingPlanningMode('generated');
-    await saveOnboardingProgress({ step, data: final });
+    if (userId) await saveOnboardingProgress(userId, { step, data: final });
     router.push('/(onboarding)/plan-generating');
   };
 
@@ -518,11 +555,16 @@ export default function EventSetupScreen() {
   };
 
   if (step === 1) {
+    const categoryLocked = Boolean(trainingCategory);
     return (
       <SetupStepLayout
         step={1}
-        title="What are you preparing for?"
-        subtitle="Choose the goal Veyrivo should build around."
+        title={categoryLocked ? 'Confirm your exact goal' : 'What are you preparing for?'}
+        subtitle={
+          categoryLocked
+            ? 'Refine the goal Veyrivo should build around.'
+            : 'Choose the goal Veyrivo should build around.'
+        }
         onContinue={() => {
           const fmt = defaultFormatForCategory(data.eventCategory!);
           persistStep(2, {

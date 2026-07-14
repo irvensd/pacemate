@@ -31,6 +31,22 @@ export async function saveCrewSubscriptions(
   await AsyncStorage.setItem(CREW_SUBSCRIPTIONS_KEY, JSON.stringify(subscriptions));
 }
 
+/** Keep only solo-${userId}; drop other users' solo keys and crew entries on isolation reset. */
+export async function filterSubscriptionsForUser(
+  userId: string
+): Promise<Record<string, CrewSubscription>> {
+  const all = await loadCrewSubscriptions();
+  const soloKey = soloSubscriptionKey(userId);
+  const next: Record<string, CrewSubscription> = {};
+  if (all[soloKey]) next[soloKey] = all[soloKey];
+  return next;
+}
+
+export async function clearAllCrewSubscriptions(): Promise<void> {
+  await AsyncStorage.removeItem(CREW_SUBSCRIPTIONS_KEY);
+  await AsyncStorage.removeItem('@pacemate/subscription');
+}
+
 export async function migrateLegacySubscription(
   subs: Record<string, CrewSubscription>
 ): Promise<Record<string, CrewSubscription>> {

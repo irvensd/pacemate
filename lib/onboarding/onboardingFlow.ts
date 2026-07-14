@@ -1,14 +1,9 @@
 import type { OnboardingSoloRaceData, PlanSource } from '@/types';
 import { resolvePlanSource } from '@/lib/onboarding/eventCapabilities';
 
-export function getOnboardingTotalSteps(data: Partial<OnboardingSoloRaceData>): number {
-  const source = resolvePlanSource(data);
-  if (source === 'imported') return 3;
-  if (source === 'simple_manual') return 3;
-  if (source === 'veyrivo_guided') return 6;
-  if (data.planningMode === 'manual') return 3;
-  if (data.planningMode === 'generated') return 6;
-  return 4;
+/** Training-setup funnel always uses a fixed 6-step progress label. */
+export function getOnboardingTotalSteps(_data?: Partial<OnboardingSoloRaceData>): number {
+  return 6;
 }
 
 export function isManualOnboarding(data: Partial<OnboardingSoloRaceData>): boolean {

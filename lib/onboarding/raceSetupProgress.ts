@@ -1,35 +1,31 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { OnboardingSoloRaceData } from '@/types';
+import {
+  loadOnboardingProgress,
+  saveOnboardingProgress,
+  clearOnboardingProgress,
+  type OnboardingEventProgress,
+} from '@/lib/onboarding/onboardingProgress';
 
-const RACE_SETUP_PROGRESS_KEY = '@pacemate/race_setup_progress';
+export type RaceSetupProgress = OnboardingEventProgress;
 
-export interface RaceSetupProgress {
-  step: number;
-  data: Partial<OnboardingSoloRaceData>;
+/** @deprecated Use saveOnboardingProgress(userId, progress) */
+export async function saveRaceSetupProgress(
+  userId: string,
+  progress: RaceSetupProgress
+): Promise<void> {
+  await saveOnboardingProgress(userId, progress);
 }
 
-export async function saveRaceSetupProgress(progress: RaceSetupProgress): Promise<void> {
-  await AsyncStorage.setItem(RACE_SETUP_PROGRESS_KEY, JSON.stringify(progress));
-  await AsyncStorage.setItem('@pacemate/onboarding_event_progress', JSON.stringify(progress));
+/** @deprecated Use loadOnboardingProgress(userId) */
+export async function loadRaceSetupProgress(
+  userId: string
+): Promise<RaceSetupProgress | null> {
+  return loadOnboardingProgress(userId);
 }
 
-export async function loadRaceSetupProgress(): Promise<RaceSetupProgress | null> {
-  try {
-    const raw =
-      (await AsyncStorage.getItem(RACE_SETUP_PROGRESS_KEY)) ??
-      (await AsyncStorage.getItem('@pacemate/onboarding_event_progress'));
-    if (raw) return JSON.parse(raw) as RaceSetupProgress;
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-export async function clearRaceSetupProgress(): Promise<void> {
-  await AsyncStorage.multiRemove([
-    RACE_SETUP_PROGRESS_KEY,
-    '@pacemate/onboarding_event_progress',
-  ]);
+/** @deprecated Use clearOnboardingProgress(userId) */
+export async function clearRaceSetupProgress(userId: string): Promise<void> {
+  await clearOnboardingProgress(userId);
 }
 
 export const DEFAULT_RACE_SETUP: Partial<OnboardingSoloRaceData> = {

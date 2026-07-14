@@ -57,13 +57,14 @@ export async function fetchAllSessions(
   return (data ?? []).map(mapPlannedSession);
 }
 
-export async function fetchSessionById(sessionId: string): Promise<PlannedSession | null> {
+export async function fetchSessionById(
+  sessionId: string,
+  profileId?: string
+): Promise<PlannedSession | null> {
   const supabase = requireSupabaseClient(getSupabaseClient());
-  const { data, error } = await supabase
-    .from('planned_sessions')
-    .select('*')
-    .eq('id', sessionId)
-    .maybeSingle();
+  let query = supabase.from('planned_sessions').select('*').eq('id', sessionId);
+  if (profileId) query = query.eq('profile_id', profileId);
+  const { data, error } = await query.maybeSingle();
   if (error) throw error;
   return data ? mapPlannedSession(data) : null;
 }
@@ -95,7 +96,8 @@ export async function insertSessions(sessions: PlannedSession[]): Promise<void> 
 
 export async function updateSession(
   sessionId: string,
-  patch: Partial<PlannedSession>
+  patch: Partial<PlannedSession>,
+  profileId?: string
 ): Promise<PlannedSession> {
   const supabase = requireSupabaseClient(getSupabaseClient());
   const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -110,12 +112,9 @@ export async function updateSession(
   if (patch.target_duration_minutes !== undefined)
     row.target_duration_minutes = patch.target_duration_minutes;
 
-  const { data, error } = await supabase
-    .from('planned_sessions')
-    .update(row)
-    .eq('id', sessionId)
-    .select('*')
-    .single();
+  let query = supabase.from('planned_sessions').update(row).eq('id', sessionId);
+  if (profileId) query = query.eq('profile_id', profileId);
+  const { data, error } = await query.select('*').single();
   if (error) throw error;
   return mapPlannedSession(data);
 }
@@ -133,26 +132,33 @@ export async function addSession(session: PlannedSession): Promise<PlannedSessio
 
 export async function rescheduleSession(
   sessionId: string,
-  newDate: string
+  newDate: string,
+  profileId?: string
 ): Promise<PlannedSession> {
-  return updateSession(sessionId, { status: 'rescheduled', scheduled_date: newDate });
+  return updateSession(sessionId, { status: 'rescheduled', scheduled_date: newDate }, profileId);
 }
 
 export async function skipSession(
   sessionId: string,
-  reason: SkipReason
+  reason: SkipReason,
+  profileId?: string
 ): Promise<PlannedSession> {
-  return updateSession(sessionId, { status: 'skipped', skip_reason: reason });
+  return updateSession(sessionId, { status: 'skipped', skip_reason: reason }, profileId);
 }
 
 export async function completeSessionLink(
   sessionId: string,
-  workoutId: string
+  workoutId: string,
+  profileId?: string
 ): Promise<PlannedSession> {
-  return updateSession(sessionId, {
-    status: 'completed',
-    completed_workout_id: workoutId,
-  });
+  return updateSession(
+    sessionId,
+    {
+      status: 'completed',
+      completed_workout_id: workoutId,
+    },
+    profileId
+  );
 }
 
 export async function countSessionsByStatus(

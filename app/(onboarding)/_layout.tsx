@@ -4,6 +4,8 @@ export default function OnboardingLayout() {
   return (
     <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
       <Stack.Screen name="profile" />
+      <Stack.Screen name="training-goal" />
+      <Stack.Screen name="entry-confirmation" />
       <Stack.Screen name="event-setup" />
       <Stack.Screen name="plan-import-paste" />
       <Stack.Screen name="plan-import-review" />

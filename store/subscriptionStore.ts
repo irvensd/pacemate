@@ -25,6 +25,10 @@ interface SubscriptionStore {
   ) => Promise<CrewSubscription>;
   resetDemoSubscription: (crewId: string) => Promise<CrewSubscription>;
   clearChangeMessage: () => void;
+  /** Clears in-memory subscriptions on sign-out / identity change. */
+  resetIsolation: () => void;
+  /** Replaces in-memory map after auth transition filtering. */
+  replaceSubscriptions: (subs: Record<string, CrewSubscription>) => void;
   /** @deprecated use getSubscription + isProPlan */
   plan: SubscriptionPlan;
   /** @deprecated */
@@ -97,6 +101,15 @@ export const useSubscriptionStore = create<SubscriptionStore>((set, get) => ({
   },
 
   clearChangeMessage: () => set({ lastChangeMessage: null }),
+
+  resetIsolation: () => set({ crewSubscriptions: {}, plan: 'free', lastChangeMessage: null }),
+
+  replaceSubscriptions: (subs) =>
+    set({
+      crewSubscriptions: subs,
+      plan: Object.values(subs)[0]?.plan ?? 'free',
+      lastChangeMessage: null,
+    }),
 
   isPro: () => {
     const subs = get().crewSubscriptions;

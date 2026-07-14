@@ -23,7 +23,7 @@ interface SetupStepLayoutProps {
 
 export function SetupStepLayout({
   step,
-  screenTitle = 'Event Setup',
+  screenTitle = 'Training setup',
   title,
   subtitle,
   children,
@@ -34,7 +34,7 @@ export function SetupStepLayout({
   onSaveLater,
   showSaveLater,
   loading,
-  totalSteps = 5,
+  totalSteps = 6,
 }: SetupStepLayoutProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -51,7 +51,7 @@ export function SetupStepLayout({
         </Pressable>
         {showSaveLater && onSaveLater ? (
           <Pressable onPress={onSaveLater} hitSlop={8}>
-            <Text className="text-caption text-accent font-semibold">Save & finish later</Text>
+            <Text className="text-caption text-accent font-semibold">Do this later</Text>
           </Pressable>
         ) : (
           <View className="w-10" />
@@ -65,7 +65,7 @@ export function SetupStepLayout({
         contentContainerStyle={{ paddingBottom: 16 }}
       >
         <Text className="text-overline text-text-tertiary uppercase tracking-wider mb-3">{screenTitle}</Text>
-        <SetupProgressBar step={step} totalSteps={totalSteps} />
+        <SetupProgressBar step={step} totalSteps={totalSteps} variant="training" />
         <Text className="text-title-lg text-text-primary font-bold mb-1">{title}</Text>
         <Text className="text-body text-text-secondary mb-6">{subtitle}</Text>
         {children}

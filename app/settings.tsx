@@ -1,4 +1,4 @@
-import { View, Text, Switch, Pressable } from 'react-native';
+import { View, Text, Switch, Pressable, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
@@ -17,6 +17,32 @@ export default function SettingsScreen() {
   const isDark = colorScheme === 'dark';
   const { isPro } = useSubscription();
   const signOut = useAuthStore((s) => s.signOut);
+  const deleteAccount = useAuthStore((s) => s.deleteAccount);
+
+  const confirmDeleteAccount = () => {
+    Alert.alert(
+      'Delete account?',
+      'This permanently removes your profile and training data on this account. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteAccount();
+              router.replace('/(auth)/welcome');
+            } catch (e) {
+              Alert.alert(
+                'Could not delete account',
+                e instanceof Error ? e.message : 'Please try again.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
 
   return (
     <ScreenContainer noSafeTop>
@@ -80,6 +106,13 @@ export default function SettingsScreen() {
           await signOut();
           router.replace('/(auth)/welcome');
         }}
+      />
+
+      <Button
+        title="Delete Account"
+        variant="danger"
+        className="mt-3"
+        onPress={confirmDeleteAccount}
       />
     </ScreenContainer>
   );

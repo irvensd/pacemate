@@ -1,24 +1,30 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { OnboardingSoloRaceData } from '@/types';
-
-const ONBOARDING_PROGRESS_KEY = '@pacemate/onboarding_event_progress';
+import { STORAGE_BASE, scopedKey } from '@/lib/storage/userScopedKeys';
 
 export interface OnboardingEventProgress {
   step: number;
   data: Partial<OnboardingSoloRaceData>;
 }
 
-export async function saveOnboardingProgress(progress: OnboardingEventProgress): Promise<void> {
-  await AsyncStorage.setItem(ONBOARDING_PROGRESS_KEY, JSON.stringify(progress));
-  // Keep legacy key in sync for resume paths
-  await AsyncStorage.setItem('@pacemate/race_setup_progress', JSON.stringify(progress));
+export async function saveOnboardingProgress(
+  userId: string,
+  progress: OnboardingEventProgress
+): Promise<void> {
+  const payload = JSON.stringify(progress);
+  await AsyncStorage.multiSet([
+    [scopedKey(STORAGE_BASE.eventProgress, userId), payload],
+    [scopedKey(STORAGE_BASE.raceSetupProgress, userId), payload],
+  ]);
 }
 
-export async function loadOnboardingProgress(): Promise<OnboardingEventProgress | null> {
+export async function loadOnboardingProgress(
+  userId: string
+): Promise<OnboardingEventProgress | null> {
   try {
     const raw =
-      (await AsyncStorage.getItem(ONBOARDING_PROGRESS_KEY)) ??
-      (await AsyncStorage.getItem('@pacemate/race_setup_progress'));
+      (await AsyncStorage.getItem(scopedKey(STORAGE_BASE.eventProgress, userId))) ??
+      (await AsyncStorage.getItem(scopedKey(STORAGE_BASE.raceSetupProgress, userId)));
     if (raw) return JSON.parse(raw) as OnboardingEventProgress;
   } catch {
     // ignore
@@ -26,8 +32,11 @@ export async function loadOnboardingProgress(): Promise<OnboardingEventProgress 
   return null;
 }
 
-export async function clearOnboardingProgress(): Promise<void> {
-  await AsyncStorage.multiRemove([ONBOARDING_PROGRESS_KEY, '@pacemate/race_setup_progress']);
+export async function clearOnboardingProgress(userId: string): Promise<void> {
+  await AsyncStorage.multiRemove([
+    scopedKey(STORAGE_BASE.eventProgress, userId),
+    scopedKey(STORAGE_BASE.raceSetupProgress, userId),
+  ]);
 }
 
 export const DEFAULT_ONBOARDING_EVENT: Partial<OnboardingSoloRaceData> = {

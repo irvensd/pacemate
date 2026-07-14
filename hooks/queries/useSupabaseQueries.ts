@@ -191,7 +191,7 @@ export function useSessionMutations() {
         station_focus: params.session.target_station,
         planned_session_id: params.session.id,
       });
-      await completeSessionLink(params.session.id, workoutId);
+      await completeSessionLink(params.session.id, workoutId, userId ?? undefined);
       await createActivityFeedItem({
         profile_id: params.session.profile_id,
         solo_race_prep_cycle_id: params.session.solo_race_prep_cycle_id,
@@ -207,7 +207,7 @@ export function useSessionMutations() {
 
   const skipSessionMutation = useMutation({
     mutationFn: async (params: { sessionId: string; reason: SkipReason }) => {
-      const session = await skipSession(params.sessionId, params.reason);
+      const session = await skipSession(params.sessionId, params.reason, userId ?? undefined);
       await createActivityFeedItem({
         profile_id: session.profile_id,
         solo_race_prep_cycle_id: session.solo_race_prep_cycle_id,
@@ -223,7 +223,7 @@ export function useSessionMutations() {
 
   const moveSession = useMutation({
     mutationFn: async (params: { sessionId: string; newDate: string }) =>
-      rescheduleSession(params.sessionId, params.newDate),
+      rescheduleSession(params.sessionId, params.newDate, userId ?? undefined),
     onSuccess: () => {
       if (userId) invalidateSessionQueries(qc, userId);
     },
@@ -231,7 +231,7 @@ export function useSessionMutations() {
 
   const updateSessionMutation = useMutation({
     mutationFn: async (params: { sessionId: string; patch: Partial<PlannedSession> }) =>
-      updateSession(params.sessionId, params.patch),
+      updateSession(params.sessionId, params.patch, userId ?? undefined),
     onSuccess: () => {
       if (userId) invalidateSessionQueries(qc, userId);
     },
@@ -246,11 +246,15 @@ export function useSessionMutations() {
 
   const undoComplete = useMutation({
     mutationFn: async (params: { sessionId: string; workoutId: string }) => {
-      await deleteWorkout(params.workoutId);
-      return updateSession(params.sessionId, {
-        status: 'planned',
-        completed_workout_id: null,
-      });
+      await deleteWorkout(params.workoutId, userId ?? undefined);
+      return updateSession(
+        params.sessionId,
+        {
+          status: 'planned',
+          completed_workout_id: null,
+        },
+        userId ?? undefined
+      );
     },
     onSuccess: () => {
       if (userId) invalidateSessionQueries(qc, userId);

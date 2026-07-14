@@ -48,7 +48,7 @@ export default function CommitmentsScreen() {
     <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled">
       <ScreenHeader
         title="Weekly commitments"
-        subtitle="Step 4 of 4 — Set your training rhythm"
+        subtitle="Set your training rhythm"
         showBack
       />
       <View className="px-4 pb-8">

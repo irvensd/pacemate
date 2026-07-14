@@ -45,9 +45,11 @@ export async function createWorkout(
   return mapWorkout(data);
 }
 
-export async function deleteWorkout(workoutId: string): Promise<void> {
+export async function deleteWorkout(workoutId: string, profileId?: string): Promise<void> {
   const supabase = requireSupabaseClient(getSupabaseClient());
-  const { error } = await supabase.from('workouts').delete().eq('id', workoutId);
+  let query = supabase.from('workouts').delete().eq('id', workoutId);
+  if (profileId) query = query.eq('profile_id', profileId);
+  const { error } = await query;
   if (error) throw error;
 }
 

@@ -9,6 +9,7 @@ import type {
   PlanningMode,
   SharedGoalType,
   TrainingMode,
+  EventCategory,
 } from '@/types';
 import type { ParsedPlan } from '@/lib/plan-import/types';
 import {
@@ -21,12 +22,23 @@ import {
 } from '@/lib/storage/onboardingStorage';
 import { loadRaceSetupProgress } from '@/lib/onboarding/raceSetupProgress';
 import { clearOnboardingProgress } from '@/lib/onboarding/onboardingProgress';
+import {
+  type AccountOnboardingStatus,
+  type TrainingSetupStatus,
+  DEFAULT_ACCOUNT_ONBOARDING_STATE,
+  loadAccountOnboardingState,
+  saveAccountOnboardingState,
+  stateFromLegacyOnboardingComplete,
+  resolveAccountOnboardingState,
+} from '@/lib/onboarding/accountOnboardingState';
 import { getSupabaseClient } from '@/lib/supabase/client';
 import { requireSupabaseClient, SupabaseNotConfiguredError } from '@/lib/supabase/errors';
 import {
   isOnboardingComplete,
   setOnboardingComplete,
   upsertProfile,
+  syncOnboardingStatuses,
+  fetchOnboardingStatuses,
 } from '@/lib/supabase/repositories/profilesRepository';
 import {
   createSoloCycleWithCommitment,
@@ -42,6 +54,11 @@ import { canAddAnotherRaceCycle } from '@/lib/subscription/features';
 import { useSubscriptionStore } from '@/store/subscriptionStore';
 import { soloSubscriptionKey } from '@/lib/solo/helpers';
 import type { SubscriptionPlan } from '@/types';
+import {
+  EMPTY_AUTH_DRAFTS,
+  resetLocalStateForAuthTransition,
+} from '@/lib/storage/resetLocalUserState';
+import { ensureLegacyGlobalKeysWiped } from '@/lib/storage/userScopedKeys';
 
 export class AuthError extends Error {
   constructor(message: string) {
@@ -54,6 +71,11 @@ interface AuthStore {
   isAuthenticated: boolean;
   userId: string | null;
   onboardingComplete: boolean;
+  accountOnboardingStatus: AccountOnboardingStatus;
+  trainingSetupStatus: TrainingSetupStatus;
+  trainingCategory: EventCategory | null;
+  accountOnboardingStep: number;
+  trainingSetupStep: number;
   isLoading: boolean;
   authError: string | null;
   onboardingProfile: Partial<OnboardingProfileData>;
@@ -80,6 +102,17 @@ interface AuthStore {
   completeGeneratedOnboarding: (input: PlanBuilderInput) => Promise<void>;
   completeManualOnboarding: () => Promise<void>;
   completeImportedOnboarding: (plan: ParsedPlan) => Promise<void>;
+  completeAccountOnboarding: () => Promise<void>;
+  startTrainingSetup: () => Promise<void>;
+  markTrainingSetupInProgress: (step?: number) => Promise<void>;
+  setTrainingCategory: (category: EventCategory) => Promise<void>;
+  patchAccountOnboarding: (patch: {
+    accountOnboardingStatus?: AccountOnboardingStatus;
+    trainingSetupStatus?: TrainingSetupStatus;
+    trainingCategory?: EventCategory | null;
+    accountOnboardingStep?: number;
+    trainingSetupStep?: number;
+  }) => Promise<void>;
   setPendingImportedPlan: (plan: ParsedPlan | null) => void;
   setOnboardingProfile: (data: Partial<OnboardingProfileData>) => void;
   setOnboardingRace: (data: Partial<OnboardingRaceData>) => void;
@@ -98,6 +131,7 @@ interface AuthStore {
   switchActiveRaceCycle: (cycleId: string) => Promise<void>;
   deleteRaceCycle: (cycleId: string) => Promise<void>;
   clearAddingNewRaceCycle: () => void;
+  deleteAccount: () => Promise<void>;
   // Phase 2 stubs — no fake data
   createCrew: (params: {
     name: string;
@@ -168,10 +202,67 @@ async function refreshOnboardingStatus(userId: string): Promise<boolean> {
   }
 }
 
+async function hydrateUserLocalState(userId: string): Promise<{
+  onboardingComplete: boolean;
+  accountState: Awaited<ReturnType<typeof loadAccountOnboardingState>>;
+  profileDraft: Awaited<ReturnType<typeof loadOnboardingProfileDraft>>;
+  resumePatch: Record<string, unknown>;
+}> {
+  const raceProgress = await loadRaceSetupProgress(userId);
+  const profileDraft = await loadOnboardingProfileDraft(userId);
+  let accountState = await loadAccountOnboardingState(userId);
+
+  let onboardingComplete = await refreshOnboardingStatus(userId);
+  if (!onboardingComplete) {
+    onboardingComplete = await getLocalOnboardingComplete(userId);
+  }
+
+  const remote = await fetchOnboardingStatuses(userId);
+  if (onboardingComplete || remote.onboardingComplete) {
+    accountState = stateFromLegacyOnboardingComplete();
+    await saveAccountOnboardingState(userId, accountState);
+    onboardingComplete = true;
+  } else if (remote.accountOnboardingStatus) {
+    accountState = resolveAccountOnboardingState(accountState, {
+      accountOnboardingStatus: remote.accountOnboardingStatus,
+      trainingSetupStatus: remote.trainingSetupStatus ?? undefined,
+      trainingCategory: remote.trainingCategory,
+    });
+    await saveAccountOnboardingState(userId, accountState);
+  }
+
+  const trainingIncomplete = accountState.trainingSetupStatus !== 'completed';
+  const resumePatch =
+    raceProgress && trainingIncomplete
+      ? {
+          onboardingSoloRace: {
+            ...raceProgress.data,
+            setupStep: raceProgress.step,
+          },
+          pendingRaceSetup: true,
+          onboardingTrainingMode: 'solo' as TrainingMode,
+          trainingSetupStatus: 'in_progress' as TrainingSetupStatus,
+          trainingSetupStep: raceProgress.step,
+        }
+      : {
+          onboardingSoloRace: {},
+          pendingRaceSetup: false,
+        };
+
+  return { onboardingComplete, accountState, profileDraft, resumePatch };
+}
+
+let authListenerBound = false;
+
 export const useAuthStore = create<AuthStore>((set, get) => ({
   isAuthenticated: false,
   userId: null,
   onboardingComplete: false,
+  accountOnboardingStatus: DEFAULT_ACCOUNT_ONBOARDING_STATE.accountOnboardingStatus,
+  trainingSetupStatus: DEFAULT_ACCOUNT_ONBOARDING_STATE.trainingSetupStatus,
+  trainingCategory: null,
+  accountOnboardingStep: 1,
+  trainingSetupStep: 1,
   isLoading: true,
   authError: null,
   onboardingProfile: {},
@@ -192,6 +283,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   initialize: async () => {
     set({ isLoading: true, authError: null });
     try {
+      await ensureLegacyGlobalKeysWiped();
       const supabase = getSupabaseClient();
       if (!supabase) {
         set({ isLoading: false, authError: new SupabaseNotConfiguredError().message });
@@ -202,68 +294,74 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       if (error) throw error;
 
       const session = sessionData.session;
-      const raceProgress = await loadRaceSetupProgress();
-      const profileDraft = await loadOnboardingProfileDraft();
 
       if (!session?.user) {
+        await resetLocalStateForAuthTransition({ nextUserId: null });
         set({
           isAuthenticated: false,
           userId: null,
-          onboardingComplete: false,
           accountEmail: null,
-          onboardingProfile: profileDraft ?? {},
+          ...EMPTY_AUTH_DRAFTS,
           isLoading: false,
         });
-        return;
-      }
-
-      const userId = session.user.id;
-      const email = session.user.email ?? null;
-      let onboardingComplete = await refreshOnboardingStatus(userId);
-      if (!onboardingComplete) {
-        onboardingComplete = await getLocalOnboardingComplete();
-      }
-
-      const resumePatch =
-        raceProgress && !onboardingComplete
-          ? {
-              onboardingSoloRace: {
-                ...raceProgress.data,
-                setupStep: raceProgress.step,
-              },
-              pendingRaceSetup: true,
-              onboardingTrainingMode: 'solo' as TrainingMode,
-            }
-          : {};
-
-      set({
-        isAuthenticated: true,
-        userId,
-        onboardingComplete,
-        accountEmail: email,
-        onboardingProfile: profileDraft ?? {},
-        isLoading: false,
-        ...resumePatch,
-      });
-
-      supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-        if (!nextSession?.user) {
-          set({
-            isAuthenticated: false,
-            userId: null,
-            onboardingComplete: false,
-            accountEmail: null,
-          });
-          return;
-        }
-        const complete = await refreshOnboardingStatus(nextSession.user.id);
+      } else {
+        const userId = session.user.id;
+        await resetLocalStateForAuthTransition({ nextUserId: userId });
+        const hydrated = await hydrateUserLocalState(userId);
         set({
           isAuthenticated: true,
-          userId: nextSession.user.id,
-          accountEmail: nextSession.user.email ?? null,
-          onboardingComplete: complete,
+          userId,
+          accountEmail: session.user.email ?? null,
+          onboardingComplete: hydrated.onboardingComplete,
+          onboardingProfile: hydrated.profileDraft ?? {},
+          ...hydrated.accountState,
+          isLoading: false,
+          ...hydrated.resumePatch,
         });
-      });
+      }
+
+      if (!authListenerBound) {
+        authListenerBound = true;
+        supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+          const previousUserId = get().userId;
+          const nextUserId = nextSession?.user?.id ?? null;
+
+          if (!nextUserId) {
+            await resetLocalStateForAuthTransition({
+              previousUserId,
+              nextUserId: null,
+            });
+            set({
+              isAuthenticated: false,
+              userId: null,
+              accountEmail: null,
+              ...EMPTY_AUTH_DRAFTS,
+            });
+            return;
+          }
+
+          if (previousUserId === nextUserId) {
+            return;
+          }
+
+          await resetLocalStateForAuthTransition({
+            previousUserId,
+            nextUserId,
+          });
+          const hydrated = await hydrateUserLocalState(nextUserId);
+          set({
+            isAuthenticated: true,
+            userId: nextUserId,
+            accountEmail: nextSession?.user?.email ?? null,
+            ...EMPTY_AUTH_DRAFTS,
+            onboardingComplete: hydrated.onboardingComplete,
+            onboardingProfile: hydrated.profileDraft ?? {},
+            ...hydrated.accountState,
+            ...hydrated.resumePatch,
+            authError: null,
+          });
+        });
+      }
     } catch (e) {
       set({
         isLoading: false,
@@ -273,6 +371,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   },
 
   signIn: async (email, password) => {
+    const previousUserId = get().userId;
     const supabase = requireSupabaseClient(getSupabaseClient());
     const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
@@ -282,17 +381,24 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     const userId = data.user?.id;
     if (!userId) throw new AuthError('Sign in failed');
 
-    const complete = await refreshOnboardingStatus(userId);
+    await resetLocalStateForAuthTransition({ previousUserId, nextUserId: userId });
+    const hydrated = await hydrateUserLocalState(userId);
+
     set({
       isAuthenticated: true,
       userId,
       accountEmail: data.user?.email ?? email.trim(),
-      onboardingComplete: complete,
+      ...EMPTY_AUTH_DRAFTS,
+      onboardingComplete: hydrated.onboardingComplete,
+      onboardingProfile: hydrated.profileDraft ?? {},
+      ...hydrated.accountState,
+      ...hydrated.resumePatch,
       authError: null,
     });
   },
 
   signUp: async (email, password) => {
+    const previousUserId = get().userId;
     const supabase = requireSupabaseClient(getSupabaseClient());
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
@@ -302,12 +408,31 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     const userId = data.user?.id;
     if (!userId) throw new AuthError('Sign up failed');
 
+    await resetLocalStateForAuthTransition({ previousUserId, nextUserId: userId });
+    // New account: never inherit another user's drafts.
+    await clearOnboardingStorage(userId);
+
+    const accountState = await saveAccountOnboardingState(userId, {
+      accountOnboardingStatus: 'account_created',
+      trainingSetupStatus: 'not_started',
+      trainingCategory: null,
+      accountOnboardingStep: 2,
+      trainingSetupStep: 1,
+    });
+
     set({
       isAuthenticated: true,
       userId,
       accountEmail: data.user?.email ?? email.trim(),
-      onboardingComplete: false,
+      ...EMPTY_AUTH_DRAFTS,
+      ...accountState,
       authError: null,
+    });
+
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: 'account_created',
+      trainingSetupStatus: 'not_started',
+      onboardingComplete: false,
     });
   },
 
@@ -320,36 +445,121 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   },
 
   signOut: async () => {
+    const previousUserId = get().userId;
     const supabase = getSupabaseClient();
     if (supabase) await supabase.auth.signOut();
-    clearAppQueryCache();
-    await clearOnboardingStorage();
+    await resetLocalStateForAuthTransition({ previousUserId, nextUserId: null });
     set({
       isAuthenticated: false,
       userId: null,
-      onboardingComplete: false,
-      onboardingProfile: {},
-      onboardingRace: {},
-      onboardingCommitment: {},
-      onboardingCrew: {},
-      onboardingSoloRace: {},
-      onboardingTrainingMode: null,
-      onboardingPlanningMode: null,
-      onboardingPlanBuilder: {},
-      pendingInviteToken: null,
-      pendingAccountabilityToken: null,
-      pendingRaceSetup: false,
-      addingNewRaceCycle: false,
       accountEmail: null,
-      pendingImportedPlan: null,
+      ...EMPTY_AUTH_DRAFTS,
     });
   },
 
   persistAuthSession: async () => {
-    const { onboardingProfile } = get();
-    if (Object.keys(onboardingProfile).length > 0) {
-      await saveOnboardingProfileDraft(onboardingProfile);
+    const { onboardingProfile, userId } = get();
+    if (userId && Object.keys(onboardingProfile).length > 0) {
+      await saveOnboardingProfileDraft(userId, onboardingProfile);
     }
+  },
+
+  patchAccountOnboarding: async (patch) => {
+    const userId = get().userId;
+    if (!userId) return;
+    const next = await saveAccountOnboardingState(userId, patch);
+    set({ ...next });
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: next.accountOnboardingStatus,
+      trainingSetupStatus: next.trainingSetupStatus,
+      trainingCategory: next.trainingCategory,
+    });
+  },
+
+  setTrainingCategory: async (category) => {
+    const userId = get().userId;
+    if (!userId) return;
+    await get().patchAccountOnboarding({
+      trainingCategory: category,
+      accountOnboardingStatus: 'goal_selected',
+      accountOnboardingStep: 4,
+    });
+    set((s) => ({
+      onboardingSoloRace: { ...s.onboardingSoloRace, eventCategory: category },
+    }));
+  },
+
+  completeAccountOnboarding: async () => {
+    const userId = get().userId;
+    if (!userId) return;
+    const next = await saveAccountOnboardingState(userId, {
+      accountOnboardingStatus: 'completed',
+      accountOnboardingStep: 4,
+      trainingSetupStatus: 'not_started',
+    });
+    set({ ...next, pendingRaceSetup: false });
+    const { onboardingProfile } = get();
+    if (onboardingProfile.firstName && onboardingProfile.username) {
+      try {
+        await persistProfileFromOnboarding(userId, onboardingProfile);
+      } catch {
+        // Profile may already exist; continue.
+      }
+    }
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: 'completed',
+      trainingSetupStatus: 'not_started',
+      trainingCategory: next.trainingCategory,
+      onboardingComplete: false,
+    });
+  },
+
+  startTrainingSetup: async () => {
+    const { trainingCategory, onboardingProfile, userId } = get();
+    if (!userId) return;
+    const next = await saveAccountOnboardingState(userId, {
+      accountOnboardingStatus: 'completed',
+      accountOnboardingStep: 4,
+      trainingSetupStatus: 'in_progress',
+      trainingSetupStep: 1,
+      trainingCategory,
+    });
+    set({
+      ...next,
+      pendingRaceSetup: true,
+      onboardingSoloRace: {
+        ...get().onboardingSoloRace,
+        ...(trainingCategory ? { eventCategory: trainingCategory } : {}),
+      },
+    });
+    if (onboardingProfile.firstName && onboardingProfile.username) {
+      try {
+        await persistProfileFromOnboarding(userId, onboardingProfile);
+      } catch {
+        // Profile may already exist; continue.
+      }
+    }
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: 'completed',
+      trainingSetupStatus: 'in_progress',
+      trainingCategory,
+      onboardingComplete: false,
+    });
+  },
+
+  markTrainingSetupInProgress: async (step = 1) => {
+    const userId = get().userId;
+    if (!userId) return;
+    const next = await saveAccountOnboardingState(userId, {
+      trainingSetupStatus: 'in_progress',
+      trainingSetupStep: step,
+      accountOnboardingStatus: 'completed',
+    });
+    set({ ...next, pendingRaceSetup: true });
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: 'completed',
+      trainingSetupStatus: 'in_progress',
+    });
   },
 
   setOnboardingProfile: (data) =>
@@ -371,7 +581,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   clearAddingNewRaceCycle: () => set({ addingNewRaceCycle: false }),
 
   saveRaceSetupAndExit: async () => {
-    set({ pendingRaceSetup: true });
+    const step =
+      get().onboardingSoloRace.setupStep ?? get().trainingSetupStep ?? 1;
+    await get().markTrainingSetupInProgress(step);
   },
 
   completeOnboarding: async () => {
@@ -382,11 +594,18 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     if (onboardingTrainingMode === 'crew') {
       await persistProfileFromOnboarding(userId, onboardingProfile);
       await setOnboardingComplete(userId, true);
-      await setLocalOnboardingComplete(true);
-      await clearOnboardingProgress();
-      await clearOnboardingProfileDraft();
+      await setLocalOnboardingComplete(userId, true);
+      await clearOnboardingProgress(userId);
+      await clearOnboardingProfileDraft(userId);
+      const done = stateFromLegacyOnboardingComplete();
+      await saveAccountOnboardingState(userId, done);
       clearAppQueryCache();
-      set({ onboardingComplete: true, pendingRaceSetup: false });
+      set({ onboardingComplete: true, pendingRaceSetup: false, ...done });
+      void syncOnboardingStatuses(userId, {
+        accountOnboardingStatus: 'completed',
+        trainingSetupStatus: 'completed',
+        onboardingComplete: true,
+      });
       return;
     }
 
@@ -427,11 +646,23 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     });
 
     await setOnboardingComplete(userId, true);
-    await setLocalOnboardingComplete(true);
-    await clearOnboardingProgress();
-    await clearOnboardingProfileDraft();
+    await setLocalOnboardingComplete(userId, true);
+    await clearOnboardingProgress(userId);
+    await clearOnboardingProfileDraft(userId);
+    const done = stateFromLegacyOnboardingComplete();
+    await saveAccountOnboardingState(userId, done);
     clearAppQueryCache();
-    set({ onboardingComplete: true, pendingRaceSetup: false, addingNewRaceCycle: false });
+    set({
+      onboardingComplete: true,
+      pendingRaceSetup: false,
+      addingNewRaceCycle: false,
+      ...done,
+    });
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: 'completed',
+      trainingSetupStatus: 'completed',
+      onboardingComplete: true,
+    });
   },
 
   completeManualOnboarding: async () => {
@@ -443,11 +674,23 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     await createSoloCycleWithCommitment(userId, onboardingSoloRace, onboardingCommitment);
 
     await setOnboardingComplete(userId, true);
-    await setLocalOnboardingComplete(true);
-    await clearOnboardingProgress();
-    await clearOnboardingProfileDraft();
+    await setLocalOnboardingComplete(userId, true);
+    await clearOnboardingProgress(userId);
+    await clearOnboardingProfileDraft(userId);
+    const done = stateFromLegacyOnboardingComplete();
+    await saveAccountOnboardingState(userId, done);
     clearAppQueryCache();
-    set({ onboardingComplete: true, pendingRaceSetup: false, addingNewRaceCycle: false });
+    set({
+      onboardingComplete: true,
+      pendingRaceSetup: false,
+      addingNewRaceCycle: false,
+      ...done,
+    });
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: 'completed',
+      trainingSetupStatus: 'completed',
+      onboardingComplete: true,
+    });
   },
 
   completeImportedOnboarding: async (plan) => {
@@ -464,11 +707,23 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     });
 
     await setOnboardingComplete(userId, true);
-    await setLocalOnboardingComplete(true);
-    await clearOnboardingProgress();
-    await clearOnboardingProfileDraft();
+    await setLocalOnboardingComplete(userId, true);
+    await clearOnboardingProgress(userId);
+    await clearOnboardingProfileDraft(userId);
+    const done = stateFromLegacyOnboardingComplete();
+    await saveAccountOnboardingState(userId, done);
     clearAppQueryCache();
-    set({ onboardingComplete: true, pendingRaceSetup: false, addingNewRaceCycle: false });
+    set({
+      onboardingComplete: true,
+      pendingRaceSetup: false,
+      addingNewRaceCycle: false,
+      ...done,
+    });
+    void syncOnboardingStatuses(userId, {
+      accountOnboardingStatus: 'completed',
+      trainingSetupStatus: 'completed',
+      onboardingComplete: true,
+    });
   },
 
   startNewRaceCycle: async () => {
@@ -489,8 +744,26 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   },
 
   deleteRaceCycle: async (cycleId) => {
-    await archiveCycle(cycleId);
+    const userId = get().userId;
+    if (!userId) return;
+    await archiveCycle(userId, cycleId);
     clearAppQueryCache();
+  },
+
+  deleteAccount: async () => {
+    const userId = get().userId;
+    if (!userId) throw new AuthError('Not signed in');
+    const supabase = requireSupabaseClient(getSupabaseClient());
+
+    const { error: rpcError } = await supabase.rpc('delete_own_account');
+    if (rpcError) {
+      // Fallback when RPC is unavailable: remove owned app rows, then profile.
+      await supabase.from('solo_race_prep_cycles').delete().eq('profile_id', userId);
+      const { error: profileError } = await supabase.from('profiles').delete().eq('id', userId);
+      if (profileError) throw new AuthError(profileError.message);
+    }
+
+    await get().signOut();
   },
 
   createCrew: async () => {

@@ -25,7 +25,7 @@ export default function PartnerInviteScreen() {
     <View className="flex-1 bg-background">
       <ScreenHeader
         title="Invite your partner"
-        subtitle="Step 3 of 4 — Build your team"
+        subtitle="Optional — add accountability anytime"
         showBack
       />
       <View className="px-4 flex-1">

@@ -11,6 +11,7 @@ export default function PlanGeneratingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const onboardingSoloRace = useAuthStore((s) => s.onboardingSoloRace);
+  const userId = useAuthStore((s) => s.userId);
   const completeGeneratedOnboarding = useAuthStore((s) => s.completeGeneratedOnboarding);
   const clearPendingRaceSetup = useAuthStore((s) => s.clearPendingRaceSetup);
   const setOnboardingPlanningMode = useAuthStore((s) => s.setOnboardingPlanningMode);
@@ -24,7 +25,7 @@ export default function PlanGeneratingScreen() {
         setOnboardingPlanningMode('generated');
         const input = buildPlanInputFromOnboarding(onboardingSoloRace);
         await completeGeneratedOnboarding(input);
-        await clearOnboardingProgress();
+        if (userId) await clearOnboardingProgress(userId);
         clearPendingRaceSetup();
         if (!cancelled) {
           router.replace('/(onboarding)/week-1-ready');

@@ -1,18 +1,27 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { OnboardingProfileData } from '@/types';
-
-const ONBOARDING_PROFILE_KEY = '@pacemate/onboarding_profile';
-const ONBOARDING_COMPLETE_KEY = '@pacemate/onboarding';
+import {
+  STORAGE_BASE,
+  scopedKey,
+  wipeLegacyGlobalOnboardingKeys,
+  clearUserScopedOnboardingKeys,
+} from '@/lib/storage/userScopedKeys';
 
 export async function saveOnboardingProfileDraft(
+  userId: string,
   profile: Partial<OnboardingProfileData>
 ): Promise<void> {
-  await AsyncStorage.setItem(ONBOARDING_PROFILE_KEY, JSON.stringify(profile));
+  await AsyncStorage.setItem(
+    scopedKey(STORAGE_BASE.onboardingProfile, userId),
+    JSON.stringify(profile)
+  );
 }
 
-export async function loadOnboardingProfileDraft(): Promise<Partial<OnboardingProfileData> | null> {
+export async function loadOnboardingProfileDraft(
+  userId: string
+): Promise<Partial<OnboardingProfileData> | null> {
   try {
-    const raw = await AsyncStorage.getItem(ONBOARDING_PROFILE_KEY);
+    const raw = await AsyncStorage.getItem(scopedKey(STORAGE_BASE.onboardingProfile, userId));
     if (raw) return JSON.parse(raw);
   } catch {
     // ignore
@@ -20,21 +29,30 @@ export async function loadOnboardingProfileDraft(): Promise<Partial<OnboardingPr
   return null;
 }
 
-export async function clearOnboardingProfileDraft(): Promise<void> {
-  await AsyncStorage.removeItem(ONBOARDING_PROFILE_KEY);
+export async function clearOnboardingProfileDraft(userId: string): Promise<void> {
+  await AsyncStorage.removeItem(scopedKey(STORAGE_BASE.onboardingProfile, userId));
 }
 
-export async function setLocalOnboardingComplete(complete: boolean): Promise<void> {
-  await AsyncStorage.setItem(ONBOARDING_COMPLETE_KEY, complete ? 'true' : 'false');
+export async function setLocalOnboardingComplete(
+  userId: string,
+  complete: boolean
+): Promise<void> {
+  await AsyncStorage.setItem(
+    scopedKey(STORAGE_BASE.onboardingComplete, userId),
+    complete ? 'true' : 'false'
+  );
 }
 
-export async function getLocalOnboardingComplete(): Promise<boolean> {
-  return (await AsyncStorage.getItem(ONBOARDING_COMPLETE_KEY)) === 'true';
+export async function getLocalOnboardingComplete(userId: string): Promise<boolean> {
+  return (
+    (await AsyncStorage.getItem(scopedKey(STORAGE_BASE.onboardingComplete, userId))) === 'true'
+  );
 }
 
-export async function clearOnboardingStorage(): Promise<void> {
-  await Promise.all([
-    AsyncStorage.removeItem(ONBOARDING_PROFILE_KEY),
-    AsyncStorage.removeItem(ONBOARDING_COMPLETE_KEY),
-  ]);
+/** Clears legacy globals and, when known, the given user's scoped onboarding keys. */
+export async function clearOnboardingStorage(userId?: string | null): Promise<void> {
+  await wipeLegacyGlobalOnboardingKeys();
+  if (userId) {
+    await clearUserScopedOnboardingKeys(userId);
+  }
 }

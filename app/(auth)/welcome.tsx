@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { View, Text, AccessibilityInfo, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { FadeInUp } from 'react-native-reanimated';
 import { Button } from '@/components/ui/Button';
-import { VeyrivoBrand, WelcomeValueCard } from '@/components/ui/VeyrivoBrand';
+import { VeyrivoBrand } from '@/components/ui/VeyrivoBrand';
+import { WelcomeCommitmentPreview } from '@/components/ui/WelcomeCommitmentPreview';
 import { VEYRIVO_LOGO_BG } from '@/components/ui/VeyrivoLogo';
+import { useAuthStore } from '@/store/authStore';
+import { resolvePostAuthHref } from '@/lib/onboarding/postAuthRouting';
 
 export default function WelcomeScreen() {
   const router = useRouter();
@@ -14,7 +17,18 @@ export default function WelcomeScreen() {
   const { height } = useWindowDimensions();
   const [reduceMotion, setReduceMotion] = useState(false);
 
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isLoading = useAuthStore((s) => s.isLoading);
+  const onboardingComplete = useAuthStore((s) => s.onboardingComplete);
+  const accountOnboardingStatus = useAuthStore((s) => s.accountOnboardingStatus);
+  const trainingSetupStatus = useAuthStore((s) => s.trainingSetupStatus);
+  const onboardingProfile = useAuthStore((s) => s.onboardingProfile);
+
   const compact = height < 700;
+  const spacerHeight = Math.min(
+    Math.max(height * 0.055, compact ? 20 : 28),
+    compact ? 40 : 56
+  );
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
@@ -22,7 +36,23 @@ export default function WelcomeScreen() {
     return () => sub.remove();
   }, []);
 
-  const fade = (delay: number) => (reduceMotion ? undefined : FadeIn.duration(480).delay(delay));
+  if (!isLoading && isAuthenticated) {
+    return (
+      <Redirect
+        href={resolvePostAuthHref({
+          accountOnboardingStatus,
+          trainingSetupStatus,
+          onboardingComplete,
+          hasProfileProgress: !!(
+            onboardingProfile.firstName?.trim() || onboardingProfile.username?.trim()
+          ),
+        })}
+      />
+    );
+  }
+
+  const enter = (delay: number) =>
+    reduceMotion ? undefined : FadeInUp.duration(600).delay(delay);
 
   return (
     <View className="flex-1" style={{ backgroundColor: VEYRIVO_LOGO_BG }}>
@@ -41,69 +71,54 @@ export default function WelcomeScreen() {
         className="flex-1 px-6"
         style={{ paddingTop: insets.top + (compact ? 14 : 18), paddingBottom: insets.bottom + 14 }}
       >
-        <View className="flex-1 justify-between">
-          <View>
-            <Animated.View entering={fade(0)} className={compact ? 'mb-7' : 'mb-8'}>
-              <VeyrivoBrand markSize={compact ? 42 : 48} />
-            </Animated.View>
-
-            <Animated.View entering={fade(90)} className={compact ? 'mb-6' : 'mb-7'}>
-              <Text className="text-overline text-accent uppercase tracking-[0.16em] mb-3">
-                Hybrid Race Prep
-              </Text>
-              <Text
-                className={`${compact ? 'text-display' : 'text-display-lg'} text-text-primary font-bold leading-[1.06] mb-4`}
-                accessibilityRole="header"
-                maxFontSizeMultiplier={1.2}
-              >
-                Train your race.{'\n'}Your way.
-              </Text>
-              <Text
-                className="text-body-lg text-text-secondary leading-[26px]"
-                style={{ maxWidth: 318 }}
-                maxFontSizeMultiplier={1.25}
-              >
-                A race plan built around your goal, schedule, and equipment. Train solo, with a
-                partner, or with your Crew.
-              </Text>
-            </Animated.View>
-
-            <Animated.View entering={fade(190)} className={compact ? 'mb-4' : 'mb-5'}>
-              <WelcomeValueCard compact={compact} />
-            </Animated.View>
-
-            <Animated.View entering={fade(270)}>
-              <Text className="text-caption text-text-tertiary/90 tracking-wide">
-                Solo
-                <Text className="text-text-tertiary/60"> · </Text>
-                Race Partners
-                <Text className="text-text-tertiary/60"> · </Text>
-                Crew
-              </Text>
-            </Animated.View>
+        <Animated.View entering={enter(0)}>
+          <View className={compact ? 'mb-4' : 'mb-6'}>
+            <VeyrivoBrand markSize={compact ? 32 : 35} />
           </View>
 
-          <Animated.View entering={fade(360)} className="gap-3 pt-5">
-            <Button
-              title="Create Your Race Plan"
-              size="lg"
-              onPress={() => router.push('/(auth)/sign-up')}
-              accessibilityLabel="Create Your Race Plan"
-              accessibilityHint="Create an account and start building your race preparation plan"
-            />
-            <Button
-              title="Sign In"
-              variant="outline"
-              size="lg"
-              onPress={() => router.push('/(auth)/sign-in')}
-              accessibilityLabel="Sign In"
-              accessibilityHint="Opens sign in"
-            />
-            <Text className="text-caption text-text-tertiary/80 text-center pt-1">
-              Create an account to save your plan, progress, and accountability connections.
-            </Text>
-          </Animated.View>
-        </View>
+          <Text
+            className={`text-text-primary font-bold ${compact ? 'mb-3' : 'mb-3.5'}`}
+            style={{
+              fontSize: compact ? 30 : 36,
+              lineHeight: compact ? 36 : 40,
+              maxWidth: compact ? 268 : 292,
+            }}
+            accessibilityRole="header"
+            maxFontSizeMultiplier={1.2}
+          >
+            The hardest part isn&apos;t the workout. It&apos;s showing up.
+          </Text>
+
+          <Text
+            className={`text-body-lg text-text-secondary leading-[26px] ${compact ? 'mb-4' : 'mb-6'}`}
+            style={{ maxWidth: 320 }}
+            maxFontSizeMultiplier={1.25}
+          >
+            Veyrivo turns your training plan into daily commitments with built-in accountability.
+          </Text>
+
+          <WelcomeCommitmentPreview compact={compact} />
+        </Animated.View>
+
+        <View style={{ height: spacerHeight }} />
+
+        <Animated.View entering={enter(80)} className="gap-3">
+          <Button
+            title="Start My Plan"
+            size="lg"
+            onPress={() => router.push('/(auth)/sign-up')}
+            accessibilityLabel="Start My Plan"
+            accessibilityHint="Create an account and begin plan setup and onboarding"
+          />
+          <Button
+            title="Sign In"
+            variant="outline"
+            size="lg"
+            onPress={() => router.push('/(auth)/sign-in')}
+            accessibilityLabel="Sign In"
+            accessibilityHint="Opens sign in"
+          />
+        </Animated.View>
       </View>
     </View>
   );

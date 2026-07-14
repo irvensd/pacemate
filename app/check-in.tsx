@@ -45,9 +45,9 @@ export default function CheckInScreen() {
 
   const sessionId = params.sessionId;
   const { data: plannedSession } = useQuery({
-    queryKey: ['session', sessionId],
-    queryFn: () => fetchSessionById(sessionId!),
-    enabled: Boolean(sessionId),
+    queryKey: ['session', sessionId, user?.id],
+    queryFn: () => fetchSessionById(sessionId!, user?.id),
+    enabled: Boolean(sessionId && user?.id),
   });
 
   const [mode, setMode] = useState<CheckInMode>('complete');

@@ -1,14 +1,12 @@
 import { Redirect } from 'expo-router';
 import { useAuthStore } from '@/store/authStore';
-
-function hasProfileProgress(profile: { firstName?: string; username?: string }) {
-  return !!(profile.firstName?.trim() || profile.username?.trim());
-}
+import { resolvePostAuthHref } from '@/lib/onboarding/postAuthRouting';
 
 export default function Index() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const onboardingComplete = useAuthStore((s) => s.onboardingComplete);
-  const pendingRaceSetup = useAuthStore((s) => s.pendingRaceSetup);
+  const accountOnboardingStatus = useAuthStore((s) => s.accountOnboardingStatus);
+  const trainingSetupStatus = useAuthStore((s) => s.trainingSetupStatus);
   const onboardingProfile = useAuthStore((s) => s.onboardingProfile);
   const isLoading = useAuthStore((s) => s.isLoading);
 
@@ -18,15 +16,12 @@ export default function Index() {
     return <Redirect href="/(auth)/welcome" />;
   }
 
-  if (!onboardingComplete) {
-    if (pendingRaceSetup) {
-      return <Redirect href="/(tabs)/home" />;
-    }
-    if (hasProfileProgress(onboardingProfile)) {
-      return <Redirect href="/(onboarding)/event-setup" />;
-    }
-    return <Redirect href="/(onboarding)/profile" />;
-  }
+  const href = resolvePostAuthHref({
+    accountOnboardingStatus,
+    trainingSetupStatus,
+    onboardingComplete,
+    hasProfileProgress: !!(onboardingProfile.firstName?.trim() || onboardingProfile.username?.trim()),
+  });
 
-  return <Redirect href="/(tabs)/home" />;
+  return <Redirect href={href} />;
 }
